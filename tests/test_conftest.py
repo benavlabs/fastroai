@@ -181,6 +181,64 @@ def test_pipeline_with_an_agent_step():
         result.assert_outcomes(passed=1)
 
 
+MISPLACED_MARKERS = [
+    '@pytest.mark.fix("F0", release="0.6.2", raises=AssertionError)\ndef test_misplaced():\n    pass\n',
+    '@pytest.mark.new("N0", since="1.0.0")\ndef test_misplaced():\n    pass\n',
+    'pytestmark = pytest.mark.fix("F0", release="0.6.2", raises=AssertionError)\n\ndef test_misplaced():\n    pass\n',
+    'class TestGrouped:\n    @pytest.mark.new("N0", since="1.0.0")\n    def test_misplaced(self):\n        pass\n',
+]
+
+
+@pytest.mark.parametrize("source", MISPLACED_MARKERS)
+def test_a_fix_or_new_test_outside_the_contract_suite_stops_the_run(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.setattr(suite_conftest, "CONTRACT", pytester.path / "contract")
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(SUITE_HOOKS)
+    pytester.makepyfile(f"import pytest\n\n{source}")
+
+    result = pytester.runpytest("-p", "no:asyncio")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*::test_misplaced: fix and new markers belong under tests/contract only"])
+
+
+def test_a_fix_or_new_test_in_a_sibling_folder_named_like_the_contract_suite_stops_the_run(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suite_conftest, "CONTRACT", pytester.path / "contract")
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(SUITE_HOOKS)
+    pytester.mkdir("contract_extra")
+    (pytester.path / "contract_extra" / "test_sibling.py").write_text(f"import pytest\n\n{MISPLACED_MARKERS[1]}")
+
+    result = pytester.runpytest("-p", "no:asyncio")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*contract_extra/test_sibling.py::test_misplaced: fix and new markers belong*"])
+
+
+@pytest.mark.parametrize("source", MISPLACED_MARKERS)
+def test_a_fix_or_new_test_inside_the_contract_suite_is_collected(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.setattr(suite_conftest, "CONTRACT", pytester.path / "contract")
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(SUITE_HOOKS)
+    pytester.mkdir("contract")
+    (pytester.path / "contract" / "nested").mkdir()
+    (pytester.path / "contract" / "nested" / "test_inside.py").write_text(f"import pytest\n\n{source}")
+
+    result = pytester.runpytest("-p", "no:asyncio")
+
+    result.assert_outcomes(passed=1)
+
+
+def test_the_contract_suite_the_hook_allows_is_tests_contract() -> None:
+    assert suite_conftest.CONTRACT == ROOT / "tests" / "contract"
+
+
 def test_every_contract_marker_is_registered(pytester: pytest.Pytester) -> None:
     use_the_repo_pytest_config(pytester)
     pytester.makepyfile(

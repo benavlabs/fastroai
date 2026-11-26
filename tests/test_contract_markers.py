@@ -162,6 +162,7 @@ def test_usage_call_break_wins_over_fix_on_the_broken_range(
     failed: str,
 ) -> None:
     monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", break_range)
+    monkeypatch.setattr(suite_conftest, "CONTRACT", pytester.path / "contract")
     use_the_repo_pytest_config(pytester)
     pytester.makeconftest(SUITE_HOOK)
     pytester.mkdir("contract")
@@ -571,7 +572,8 @@ def test_unmarked_feature_missing(driver):
 BOTH_HOOKS = "from tests.conftest import pytest_collection_modifyitems, pytest_runtest_call\n"
 
 
-def run_new_and_break(pytester: pytest.Pytester) -> pytest.RunResult:
+def run_new_and_break(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> pytest.RunResult:
+    monkeypatch.setattr(suite_conftest, "CONTRACT", pytester.path / "contract")
     use_the_repo_pytest_config(pytester)
     pytester.makeconftest(BOTH_HOOKS)
     pytester.mkdir("contract")
@@ -594,7 +596,7 @@ def test_on_the_break_range_a_new_test_lacking_its_feature_xfails_on_the_break_o
 ) -> None:
     monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet(">=0"))
 
-    result = run_new_and_break(pytester)
+    result = run_new_and_break(pytester, monkeypatch)
 
     assert outcomes(result) == {
         "test_feature_missing": "XFAIL",
@@ -613,7 +615,7 @@ def test_off_the_break_range_a_new_test_lacking_its_feature_xfails_only_on_featu
 ) -> None:
     monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet("<0"))
 
-    result = run_new_and_break(pytester)
+    result = run_new_and_break(pytester, monkeypatch)
 
     assert outcomes(result) == {
         "test_feature_missing": "XFAIL",
@@ -632,7 +634,7 @@ def test_on_the_break_range_a_new_test_whose_driver_has_its_feature_xfails_only_
     monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet(">=0"))
     monkeypatch.setattr(V0Driver, "features", frozenset({"N-X"}))
 
-    result = run_new_and_break(pytester)
+    result = run_new_and_break(pytester, monkeypatch)
 
     assert outcomes(result) == {
         "test_feature_missing": "FAILED",

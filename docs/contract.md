@@ -6,7 +6,7 @@
 
 ## Markers
 
-Every contract test carries exactly one of `keep`, `fix` or `new`. `fix` and `new` belong under `tests/contract` only.
+Every contract test carries exactly one of `keep`, `fix` or `new`. `fix` and `new` belong under `tests/contract` only; on a test anywhere else they stop the run.
 
 | Marker | Meaning |
 |---|---|

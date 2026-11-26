@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from importlib.metadata import version
+from pathlib import Path
 
 import pytest
 from packaging.specifiers import SpecifierSet
@@ -13,6 +14,7 @@ from fastroai import StepExecutionError
 USAGE_CALL_BREAK = SpecifierSet(">=2.0,<2.64")
 USAGE_CALL_BREAK_REASON = "result.usage() raises TypeError on pydantic-ai >=2.0,<2.64"
 USAGE_CALL_BREAK_MESSAGE = "'RunUsage' object is not callable"
+CONTRACT = Path(__file__).resolve().parent / "contract"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -23,6 +25,10 @@ def refuse_model_requests() -> Iterator[None]:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        contract_marker = item.get_closest_marker("fix") or item.get_closest_marker("new")
+        if contract_marker and not item.path.resolve().is_relative_to(CONTRACT.resolve()):
+            raise pytest.UsageError(f"{item.nodeid}: fix and new markers belong under tests/contract only")
     if Version(version("pydantic-ai-slim")) not in USAGE_CALL_BREAK:
         return
     for item in items:

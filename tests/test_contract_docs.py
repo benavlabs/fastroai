@@ -117,6 +117,13 @@ def test_the_marker_table_lists_every_registered_marker() -> None:
     assert [codes(row[0]) for row in table("Markers")] == [[marker.split(":")[0]] for marker in registered]
 
 
+def test_the_markers_section_states_where_fix_and_new_belong() -> None:
+    assert "`fix` and `new` belong under `tests/contract` only; on a test anywhere else they stop the run." in section(
+        "Markers"
+    )
+    assert suite_conftest.CONTRACT == ROOT / "tests" / "contract"
+
+
 def test_the_drivers_table_lists_every_driver_the_fixture_yields() -> None:
     rows = table("Drivers")
     assert [codes(row[0]) for row in rows] == [[name] for name in contract_conftest.DRIVERS]
