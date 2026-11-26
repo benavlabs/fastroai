@@ -1,6 +1,7 @@
 """Tests for the contract suite's marker logic in tests/contract/conftest.py."""
 
 import ast
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -464,3 +465,63 @@ def test_every_contract_test_carries_exactly_one_of_keep_fix_or_new() -> None:
         "test_nothing_under_tests_contract_uses_unittest_mock": ["keep"]
     }
     assert wrong_marker_counts(CONTRACT) == {}
+
+
+ROOT = CONTRACT.parent.parent
+BRANCH_VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+INSIDE = ROOT / "fastroai" / "__init__.py"
+OUTSIDE = Path("/opt/venv/lib/python3.11/site-packages/fastroai/__init__.py")
+WORKSPACE_VENV = ROOT / ".venv" / "lib" / "python3.11" / "site-packages" / "fastroai" / "__init__.py"
+
+
+@pytest.mark.parametrize(
+    ("version", "origin", "axis"),
+    [(BRANCH_VERSION, INSIDE, "branch"), ("0.6.0", OUTSIDE, "locked"), ("0.6.0", WORKSPACE_VENV, "locked")],
+)
+def test_fastroai_axis_is_branch_from_the_workspace_and_locked_from_the_release(
+    version: str, origin: Path, axis: str
+) -> None:
+    assert contract_conftest.fastroai_axis(version, origin) == axis
+
+
+@pytest.mark.parametrize(
+    ("version", "origin"),
+    [
+        ("0.6.0", INSIDE),
+        (BRANCH_VERSION, OUTSIDE),
+        (BRANCH_VERSION, WORKSPACE_VENV),
+        ("0.5.0", OUTSIDE),
+        ("0.5.0", INSIDE),
+    ],
+)
+def test_fastroai_axis_refuses_a_version_and_origin_that_disagree(version: str, origin: Path) -> None:
+    with pytest.raises(pytest.UsageError, match=f"^fastroai {version} imported from {origin} is neither"):
+        contract_conftest.fastroai_axis(version, origin)
+
+
+def test_the_locked_release_is_0_6_0_and_this_run_is_on_the_branch_axis() -> None:
+    assert contract_conftest.LOCKED_FASTROAI == "0.6.0"
+    assert contract_conftest.current_axis() == "branch"
+
+
+def test_a_listed_fix_stays_xfail_on_the_locked_axis(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contract_conftest, "FIXED", frozenset({"F-LISTED"}))
+    monkeypatch.setattr(contract_conftest, "current_axis", lambda: "branch")
+    assert contract_conftest.fixed_ids() == frozenset({"F-LISTED"})
+
+    monkeypatch.setattr(contract_conftest, "current_axis", lambda: "locked")
+    assert contract_conftest.fixed_ids() == frozenset()
+
+
+def test_a_fastroai_from_neither_axis_stops_the_contract_run(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(contract_conftest, "SOURCE", tmp_path)
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(CONTRACT_HOOK)
+    pytester.makepyfile("def test_anything():\n    pass\n")
+
+    result = pytester.runpytest("-p", "no:asyncio")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([f"ERROR: fastroai {BRANCH_VERSION} imported from {INSIDE} is neither*"])

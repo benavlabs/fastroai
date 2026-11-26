@@ -1,17 +1,43 @@
 """Contract suite hooks."""
 
+import tomllib
+from importlib.metadata import version
+from pathlib import Path
+
 import pytest
 
+import fastroai
 from tests.contract.drivers.base import Driver, FeatureMissing
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.fixed import FIXED
 
 FIX_USAGE = 'use @pytest.mark.fix("<id>", release="<version>", raises=<exception class>)'
 NEW_USAGE = 'use @pytest.mark.new("<id>", since="<version>")'
+LOCKED_FASTROAI = "0.6.0"
+WORKSPACE = Path(__file__).resolve().parents[2]
+PYPROJECT = WORKSPACE / "pyproject.toml"
+SOURCE = WORKSPACE / "fastroai"
+
+
+def fastroai_axis(installed: str, origin: Path) -> str:
+    from_source = origin.resolve().is_relative_to(SOURCE)
+    branch = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
+    if from_source and installed == branch:
+        return "branch"
+    if not from_source and installed == LOCKED_FASTROAI:
+        return "locked"
+    raise pytest.UsageError(
+        f"fastroai {installed} imported from {origin} is neither the branch ({branch} from {SOURCE}) "
+        f"nor the locked release ({LOCKED_FASTROAI} from an installed package)"
+    )
+
+
+def current_axis() -> str:
+    return fastroai_axis(version("fastroai"), Path(fastroai.__file__))
 
 
 def fixed_ids() -> frozenset[str]:
-    return FIXED
+    return FIXED if current_axis() == "branch" else frozenset()
 
 
 def fix_marker_arguments(item: pytest.Item, marker: pytest.Mark) -> tuple[str, type[BaseException]]:

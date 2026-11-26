@@ -15,7 +15,9 @@ EXPECTED_JOBS = {
     ("tests-type-checking.yml", "type-check"),
     ("tests.yml", "tests"),
     ("tests.yml", "compat"),
+    ("tests.yml", "contract-locked"),
 }
+NOT_CONTRIBUTOR_CHECKS = {("tests.yml", "contract-locked")}
 COMMAND_SEPARATORS = {";", "&&", "||", "|", "&"}
 UV_COMMANDS = {"uv", "uvx"}
 FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([^\n`]*)\n(.*?)^[ \t]*\1[ \t]*$", re.DOTALL | re.MULTILINE)
@@ -125,7 +127,8 @@ def test_every_uv_sync_in_ci_checks_the_lock_file() -> None:
 def ci_checks() -> set[tuple[str, ...]]:
     return {
         tuple(token for token in command if token != "--no-sync")
-        for steps in workflow_jobs().values()
+        for job, steps in workflow_jobs().items()
+        if job not in NOT_CONTRIBUTOR_CHECKS
         for step in steps
         for command in shell_commands(step)
         if command[:2] == ["uv", "run"] and "python" not in command
