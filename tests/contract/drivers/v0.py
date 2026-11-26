@@ -146,6 +146,9 @@ class V0Driver:
     def step_records(self, outcome: Outcome) -> list[Any]:
         raise FeatureMissing("N-step-records")
 
+    def partial_outputs(self, outcome: Outcome) -> dict[str, Any]:
+        raise FeatureMissing("N-partial-outputs-on-failure")
+
 
 def neutral(value: Any) -> Any:
     if isinstance(value, ConversationState) and value.status == ConversationStatus.INCOMPLETE:
