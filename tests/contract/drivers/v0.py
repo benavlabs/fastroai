@@ -59,6 +59,8 @@ def agent_step(spec: AgentStep) -> Any:
     agent = spec.agent
     if not isinstance(agent, FastroAgent):
         raise TypeError(f"an agent step needs an agent built by driver.agent(), got {type(agent).__name__}")
+    if spec.as_step:
+        return agent.as_step(lambda ctx: spec.prompt(View(ctx)))
 
     @step
     async def run(ctx: StepContext[Any]) -> Any:

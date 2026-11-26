@@ -9,7 +9,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, User
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
-from fastroai import FastroAgent, Pipeline, StepExecutionError
+from fastroai import AgentStepWrapper, FastroAgent, Pipeline, StepExecutionError
 from tests.contract.drivers.base import (
     AgentStep,
     Driver,
@@ -477,3 +477,61 @@ async def test_an_incomplete_without_data_or_context_keeps_both_empty() -> None:
     assert outcome.state == Incomplete(data=None, context={})
     assert outcome.output == Incomplete()
     assert outcome.stopped_early
+
+
+@pytest.mark.parametrize(("options", "wrapped"), [({}, False), ({"as_step": False}, False), ({"as_step": True}, True)])
+def test_an_agent_step_is_built_through_as_step_only_when_asked(options: dict[str, bool], wrapped: bool) -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+
+    pipeline = contract.pipeline({"summarize": AgentStep(contract.agent(script), lambda view: "go", **options)}, {})
+
+    assert isinstance(pipeline, Pipeline)
+    assert isinstance(pipeline.steps["summarize"], AgentStepWrapper) is wrapped
+
+
+@pytest.mark.usage_call_break
+async def test_an_as_step_agent_step_sends_its_prompt_from_its_dependency_and_reports_usage_and_cost() -> None:
+    script = Script("scripted-large", [text("composed", usage=LARGE_USAGE)])
+
+    async def analyze(view: StepView) -> str:
+        return view.input("prompt").upper()
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {
+            "analyze": FunctionStep(analyze),
+            "compose": AgentStep(
+                contract.agent(script), lambda view: f"Compose: {view.dependency('analyze')}", as_step=True
+            ),
+        },
+        {"compose": ["analyze"]},
+    )
+
+    outcome = await contract.run(pipeline, {"prompt": "a launch note"})
+
+    cost = expected_microcents("scripted-large", LARGE_USAGE)
+    assert outcome == Outcome(
+        output="composed",
+        step_outputs={"analyze": "A LAUNCH NOTE", "compose": "composed"},
+        step_usage={
+            "compose": Usage(
+                model="scripted-large",
+                input_tokens=200,
+                output_tokens=40,
+                cache_read_tokens=0,
+                cache_write_tokens=50,
+                cost_microcents=cost,
+            )
+        },
+        total_cost_microcents=cost,
+    )
+    assert prompts(script) == [["Compose: A LAUNCH NOTE"]]
+    script.assert_consumed()
+
+
+def test_an_as_step_agent_step_needs_an_agent_built_by_the_driver() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(TypeError, match="^an agent step needs an agent built by driver.agent\\(\\), got Script$"):
+        driver().pipeline({"summarize": AgentStep(script, lambda view: "go", as_step=True)}, {})

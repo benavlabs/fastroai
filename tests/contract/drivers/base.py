@@ -29,6 +29,7 @@ class FunctionStep:
 class AgentStep:
     agent: object
     prompt: Callable[[StepView], str]
+    as_step: bool = False
 
 
 @dataclass(frozen=True)
