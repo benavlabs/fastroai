@@ -15,7 +15,7 @@ Every contract test carries exactly one of `keep`, `fix` or `new`. `fix` and `ne
 | `new(id, since)` | A later feature. The test is a strict xfail through `FeatureMissing` on a driver that lacks it. |
 | `usage_call_break` | The test runs a real agent, so it is a strict xfail on the PydanticAI versions where `usage()` breaks. |
 
-A malformed `fix` or `new` marker, two `fix` markers or two `new` markers on one test, or a `new` test without the `driver` fixture stops the run. The commit that fixes a bug adds its id to `tests/contract/fixed.py`, which turns its test into an ordinary passing test.
+A malformed `fix` or `new` marker, two `fix` markers or two `new` markers on one test, a test with both `fix` and `new`, or a `new` test without the `driver` fixture stops the run. The commit that fixes a bug adds its id to `tests/contract/fixed.py`, which turns its test into an ordinary passing test.
 
 ## Drivers
 

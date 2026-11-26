@@ -110,6 +110,10 @@ def mark_new(item: pytest.Item) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     fixed = fixed_ids()
     for item in items:
+        if item.get_closest_marker("fix") and item.get_closest_marker("new"):
+            raise pytest.UsageError(
+                f"{item.nodeid}: carries both fix and new, give the bug and the feature their own tests"
+            )
         mark_fix(item, fixed)
         mark_new(item)
 

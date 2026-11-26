@@ -645,3 +645,31 @@ def test_on_the_break_range_a_new_test_whose_driver_has_its_feature_xfails_only_
         "test_unmarked_usage_break": "FAILED",
         "test_unmarked_feature_missing": "FAILED",
     }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '@pytest.mark.fix("F0", release="0.6.2", raises=AssertionError)\n'
+        '@pytest.mark.new("N0", since="1.0.0")\n'
+        "def test_both(driver):\n    pass\n",
+        'pytestmark = pytest.mark.fix("F0", release="0.6.2", raises=AssertionError)\n\n'
+        '@pytest.mark.new("N0", since="1.0.0")\n'
+        "def test_both(driver):\n    pass\n",
+        '@pytest.mark.new("N0", since="1.0.0")\n'
+        "class TestGrouped:\n"
+        '    @pytest.mark.fix("F0", release="0.6.2", raises=AssertionError)\n'
+        "    def test_both(self, driver):\n        pass\n",
+    ],
+)
+def test_a_test_with_both_fix_and_new_stops_the_run(pytester: pytest.Pytester, source: str) -> None:
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(CONTRACT_HOOK_AND_DRIVER)
+    pytester.makepyfile(f"import pytest\n\n{source}")
+
+    result = pytester.runpytest("-p", "no:asyncio")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        ["*::test_both?v0?: carries both fix and new, give the bug and the feature their own tests"]
+    )
