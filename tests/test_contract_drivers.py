@@ -173,7 +173,7 @@ async def test_a_step_input_given_as_none_is_read_as_none() -> None:
 def test_an_agent_needs_a_script_whose_model_the_pricebook_prices() -> None:
     script = Script("scripted-unpriced", [text("hi", usage=SMALL_USAGE)])
 
-    with pytest.raises(ValueError, match="^scripted model 'scripted-unpriced' has no pricebook price"):
+    with pytest.raises(ValueError, match="^scripted model 'scripted-unpriced' has no pricebook price$"):
         driver().agent(script)
 
 
@@ -195,3 +195,15 @@ def test_the_driver_fixture_yields_the_v0_driver(pytester: pytest.Pytester) -> N
 
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(["*::test_driver[[]v0[]] PASSED*"])
+
+
+def test_an_agent_step_needs_an_agent_built_by_the_driver() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(TypeError, match="^an agent step needs an agent built by driver.agent\\(\\), got Script$"):
+        driver().pipeline({"summarize": AgentStep(script, lambda view: "go")}, {})
+
+
+async def test_run_needs_a_pipeline_built_by_the_driver() -> None:
+    with pytest.raises(TypeError, match="^run needs a pipeline built by driver.pipeline\\(\\), got dict$"):
+        await driver().run({"steps": []}, {})

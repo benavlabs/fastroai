@@ -37,7 +37,8 @@ def function_step(spec: FunctionStep) -> Any:
 
 def agent_step(spec: AgentStep) -> Any:
     agent = spec.agent
-    assert isinstance(agent, FastroAgent)
+    if not isinstance(agent, FastroAgent):
+        raise TypeError(f"an agent step needs an agent built by driver.agent(), got {type(agent).__name__}")
 
     @step
     async def run(ctx: StepContext[Any]) -> Any:
@@ -73,7 +74,8 @@ class V0Driver:
         )
 
     async def run(self, pipeline: object, inputs: dict[str, Any]) -> Outcome:
-        assert isinstance(pipeline, Pipeline)
+        if not isinstance(pipeline, Pipeline):
+            raise TypeError(f"run needs a pipeline built by driver.pipeline(), got {type(pipeline).__name__}")
         result = await pipeline.execute(inputs, None)
         steps = result.usage.steps if result.usage else {}
         return Outcome(

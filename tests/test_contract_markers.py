@@ -1,6 +1,7 @@
 """Tests for the contract suite's marker logic in tests/contract/conftest.py."""
 
 import ast
+import re
 import tomllib
 from pathlib import Path
 
@@ -111,7 +112,11 @@ def test_a_fix_marker_without_an_id_release_and_exception_stops_the_run(pytester
     result = pytester.runpytest("-p", "no:asyncio")
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(['*::test_bad_marker: use @pytest.mark.fix("<id>", release=*, raises=*'])
+    result.stderr.fnmatch_lines(
+        [
+            'ERROR: *::test_bad_marker: use @pytest.mark.fix("<id>", release="<version>", raises=<exception class>), got (*) {*}'
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -302,7 +307,9 @@ def test_a_new_marker_without_an_id_and_a_since_version_stops_the_run(pytester: 
     result = pytester.runpytest("-p", "no:asyncio")
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(['*::test_bad_marker?v0?: use @pytest.mark.new("<id>", since="<version>"), got *'])
+    result.stderr.fnmatch_lines(
+        ['ERROR: *::test_bad_marker?v0?: use @pytest.mark.new("<id>", since="<version>"), got (*) {*}']
+    )
 
 
 def test_a_test_with_two_new_markers_stops_the_run(pytester: pytest.Pytester) -> None:
@@ -496,7 +503,11 @@ def test_fastroai_axis_is_branch_from_the_workspace_and_locked_from_the_release(
     ],
 )
 def test_fastroai_axis_refuses_a_version_and_origin_that_disagree(version: str, origin: Path) -> None:
-    with pytest.raises(pytest.UsageError, match=f"^fastroai {version} imported from {origin} is neither"):
+    message = (
+        f"fastroai {version} imported from {origin} is neither the branch ({BRANCH_VERSION} from {ROOT / 'fastroai'}) "
+        "nor the locked release (0.6.0 from an installed package)"
+    )
+    with pytest.raises(pytest.UsageError, match=f"^{re.escape(message)}$"):
         contract_conftest.fastroai_axis(version, origin)
 
 
