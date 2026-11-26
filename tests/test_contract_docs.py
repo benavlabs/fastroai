@@ -143,6 +143,8 @@ def test_the_ci_section_states_the_locked_release_and_every_cell_of_the_contract
 def test_the_usage_break_section_states_the_range_the_suite_conftest_uses() -> None:
     (stated,) = [span for span in codes(section("The usage() break")) if span.startswith((">", "<", "="))]
     assert SpecifierSet(stated) == suite_conftest.USAGE_CALL_BREAK
+    (combined,) = [line for line in section("The usage() break").splitlines() if line.startswith("A `new` test")]
+    assert codes(combined) == ["new", "usage_call_break", "TypeError", "FeatureMissing"]
     claims = {row[1]: codes(row[0]) for row in table("The contract-locked job")}
     (last_broken,) = claims["The last release where `usage()` breaks."]
     (first_fixed,) = claims["The first release where it works again."]

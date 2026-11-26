@@ -525,3 +525,121 @@ def test_a_fastroai_from_neither_axis_stops_the_contract_run(
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines([f"ERROR: fastroai {BRANCH_VERSION} imported from {INSIDE} is neither*"])
+
+
+NEW_AND_BREAK_TESTS = """
+import pytest
+from fastroai import StepExecutionError
+from tests.contract.drivers.base import FeatureMissing
+
+BREAK = "'RunUsage' object is not callable"
+
+@pytest.mark.usage_call_break
+@pytest.mark.new("N-X", since="1.0.0")
+def test_feature_missing(driver):
+    raise FeatureMissing("N-X")
+
+@pytest.mark.usage_call_break
+@pytest.mark.new("N-X", since="1.0.0")
+def test_usage_break(driver):
+    raise TypeError(BREAK)
+
+@pytest.mark.usage_call_break
+@pytest.mark.new("N-X", since="1.0.0")
+def test_usage_break_in_a_step(driver):
+    raise StepExecutionError("summarize", TypeError(BREAK))
+
+@pytest.mark.usage_call_break
+@pytest.mark.new("N-X", since="1.0.0")
+def test_other_error(driver):
+    raise KeyError("neither")
+
+@pytest.mark.usage_call_break
+@pytest.mark.new("N-X", since="1.0.0")
+def test_passes(driver):
+    pass
+
+@pytest.mark.new("N-X", since="1.0.0")
+def test_unmarked_usage_break(driver):
+    raise TypeError(BREAK)
+
+@pytest.mark.new("N-X", since="1.0.0")
+def test_unmarked_feature_missing(driver):
+    raise FeatureMissing("N-X")
+"""
+
+BOTH_HOOKS = "from tests.conftest import pytest_collection_modifyitems, pytest_runtest_call\n"
+
+
+def run_new_and_break(pytester: pytest.Pytester) -> pytest.RunResult:
+    use_the_repo_pytest_config(pytester)
+    pytester.makeconftest(BOTH_HOOKS)
+    pytester.mkdir("contract")
+    (pytester.path / "contract" / "conftest.py").write_text(CONTRACT_HOOK_AND_DRIVER)
+    (pytester.path / "contract" / "test_new_and_break.py").write_text(NEW_AND_BREAK_TESTS)
+    return pytester.runpytest("-p", "no:asyncio", "-rA")
+
+
+def outcomes(result: pytest.RunResult) -> dict[str, str]:
+    found = {}
+    for line in result.stdout.lines:
+        for outcome in ("PASSED", "FAILED", "XFAIL"):
+            if line.startswith(f"{outcome} "):
+                found[line.split("::")[1].split("[")[0]] = outcome
+    return found
+
+
+def test_on_the_break_range_a_new_test_lacking_its_feature_xfails_on_the_break_or_feature_missing(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet(">=0"))
+
+    result = run_new_and_break(pytester)
+
+    assert outcomes(result) == {
+        "test_feature_missing": "XFAIL",
+        "test_usage_break": "XFAIL",
+        "test_usage_break_in_a_step": "XFAIL",
+        "test_other_error": "FAILED",
+        "test_passes": "FAILED",
+        "test_unmarked_usage_break": "FAILED",
+        "test_unmarked_feature_missing": "XFAIL",
+    }
+    result.stdout.fnmatch_lines(["[[]XPASS(strict)[]] N-X"])
+
+
+def test_off_the_break_range_a_new_test_lacking_its_feature_xfails_only_on_feature_missing(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet("<0"))
+
+    result = run_new_and_break(pytester)
+
+    assert outcomes(result) == {
+        "test_feature_missing": "XFAIL",
+        "test_usage_break": "FAILED",
+        "test_usage_break_in_a_step": "FAILED",
+        "test_other_error": "FAILED",
+        "test_passes": "FAILED",
+        "test_unmarked_usage_break": "FAILED",
+        "test_unmarked_feature_missing": "XFAIL",
+    }
+
+
+def test_on_the_break_range_a_new_test_whose_driver_has_its_feature_xfails_only_on_the_break(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(suite_conftest, "USAGE_CALL_BREAK", SpecifierSet(">=0"))
+    monkeypatch.setattr(V0Driver, "features", frozenset({"N-X"}))
+
+    result = run_new_and_break(pytester)
+
+    assert outcomes(result) == {
+        "test_feature_missing": "FAILED",
+        "test_usage_break": "XFAIL",
+        "test_usage_break_in_a_step": "XFAIL",
+        "test_other_error": "FAILED",
+        "test_passes": "FAILED",
+        "test_unmarked_usage_break": "FAILED",
+        "test_unmarked_feature_missing": "FAILED",
+    }

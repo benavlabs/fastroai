@@ -43,6 +43,8 @@ It runs on Python `3.11` and `3.13`, once per PydanticAI cell:
 
 On PydanticAI `>=2.0,<2.64`, calling `usage()` on a run result raises `TypeError`, so every FastroAgent run fails there. Tests marked `usage_call_break` are a strict xfail on that range, including pipeline tests, where the error arrives wrapped in a step error.
 
+A `new` test that also carries `usage_call_break` is a strict xfail on either `TypeError` or `FeatureMissing` on that range, when its driver lacks the feature.
+
 ## Real model requests
 
 The suite sets PydanticAI's `ALLOW_MODEL_REQUESTS` to off for the whole run, so a test that reaches a real provider fails before anything is sent. A few PydanticAI models never check that flag, so the guard doesn't cover them:

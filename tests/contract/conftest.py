@@ -5,8 +5,10 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 import fastroai
+from tests import conftest as suite_conftest
 from tests.contract.drivers.base import Driver, FeatureMissing
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.fixed import FIXED
@@ -93,7 +95,14 @@ def mark_new(item: pytest.Item) -> None:
     callspec = getattr(item, "callspec", None)
     if callspec is None or "driver" not in callspec.params:
         raise pytest.UsageError(f"{item.nodeid}: a new test must take the driver fixture")
-    if feature not in callspec.params["driver"].features:
+    if feature in callspec.params["driver"].features:
+        return
+    broken = Version(version("pydantic-ai-slim")) in suite_conftest.USAGE_CALL_BREAK
+    if broken and item.get_closest_marker("usage_call_break"):
+        item.add_marker(
+            pytest.mark.xfail(strict=True, raises=(TypeError, FeatureMissing), reason=feature), append=False
+        )
+    else:
         item.add_marker(pytest.mark.xfail(strict=True, raises=FeatureMissing, reason=feature))
 
 
