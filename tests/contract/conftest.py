@@ -17,6 +17,7 @@ LOCKED_FASTROAI = "0.6.0"
 WORKSPACE = Path(__file__).resolve().parents[2]
 PYPROJECT = WORKSPACE / "pyproject.toml"
 SOURCE = WORKSPACE / "fastroai"
+DRIVERS: dict[str, type[Driver]] = {"v0": V0Driver}
 
 
 def fastroai_axis(installed: str, origin: Path) -> str:
@@ -104,6 +105,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         mark_new(item)
 
 
-@pytest.fixture(params=[V0Driver], ids=["v0"])
+@pytest.fixture(params=list(DRIVERS.values()), ids=list(DRIVERS))
 def driver(request: pytest.FixtureRequest) -> Driver:
     return request.param()
