@@ -16,6 +16,7 @@ from tests.contract.drivers.base import (
     Failure,
     FeatureMissing,
     FunctionStep,
+    Incomplete,
     Outcome,
     StepView,
     Usage,
@@ -419,3 +420,60 @@ async def test_any_other_agent_error_comes_back_as_a_failure(error: Exception) -
     outcome = await contract.run(pipeline, {})
 
     assert outcome.failure == Failure(step="summarize", cause=error)
+
+
+async def test_a_step_returning_incomplete_stops_the_pipeline_with_its_partial_state() -> None:
+    ran: list[str] = []
+
+    async def analyze(view: StepView) -> str:
+        ran.append("analyze")
+        return "a vague prompt"
+
+    async def gather(view: StepView) -> Incomplete:
+        ran.append("gather")
+        return Incomplete(data={"topic": view.dependency("analyze")}, context={"missing": ["audience"]})
+
+    async def compose(view: StepView) -> str:
+        ran.append("compose")
+        return "an essay"
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"analyze": FunctionStep(analyze), "gather": FunctionStep(gather), "compose": FunctionStep(compose)},
+        {"gather": ["analyze"], "compose": ["gather"]},
+    )
+
+    outcome = await contract.run(pipeline, {})
+
+    state = Incomplete(data={"topic": "a vague prompt"}, context={"missing": ["audience"]})
+    assert outcome == Outcome(
+        output=None,
+        step_outputs={"analyze": "a vague prompt", "gather": state},
+        step_usage={},
+        total_cost_microcents=0,
+        stopped_early=True,
+        state=state,
+    )
+    assert ran == ["analyze", "gather"]
+
+
+async def test_a_run_that_completes_has_no_state_and_did_not_stop_early() -> None:
+    async def analyze(view: StepView) -> str:
+        return "clear"
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"analyze": FunctionStep(analyze)}, {}), {})
+
+    assert (outcome.stopped_early, outcome.state) == (False, None)
+
+
+async def test_an_incomplete_without_data_or_context_keeps_both_empty() -> None:
+    async def gather(view: StepView) -> Incomplete:
+        return Incomplete()
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"gather": FunctionStep(gather)}, {}), {})
+
+    assert outcome.state == Incomplete(data=None, context={})
+    assert outcome.output == Incomplete()
+    assert outcome.stopped_early

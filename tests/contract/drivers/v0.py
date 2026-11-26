@@ -5,9 +5,19 @@ from typing import Any
 
 from pydantic_ai import Agent
 
-from fastroai import FastroAgent, Pipeline, PipelineConfig, StepConfig, StepContext, StepExecutionError, step
+from fastroai import (
+    ConversationState,
+    ConversationStatus,
+    FastroAgent,
+    Pipeline,
+    PipelineConfig,
+    StepConfig,
+    StepContext,
+    StepExecutionError,
+    step,
+)
 from tests import conftest as suite_conftest
-from tests.contract.drivers.base import AgentStep, Failure, FunctionStep, Outcome, Usage
+from tests.contract.drivers.base import AgentStep, Failure, FunctionStep, Incomplete, Outcome, Usage
 from tests.contract.pricebook import PRICES, calculator
 from tests.contract.scripted import Script
 
@@ -35,7 +45,12 @@ class View:
 def function_step(spec: FunctionStep) -> Any:
     @step
     async def run(ctx: StepContext[Any]) -> Any:
-        return await spec.body(View(ctx))
+        result = await spec.body(View(ctx))
+        if isinstance(result, Incomplete):
+            return ConversationState(
+                status=ConversationStatus.INCOMPLETE, data=result.data, context=dict(result.context)
+            )
+        return result
 
     return run
 
@@ -103,8 +118,8 @@ class V0Driver:
             )
         steps = result.usage.steps if result.usage else {}
         return Outcome(
-            output=result.output,
-            step_outputs=dict(result.step_outputs),
+            output=neutral(result.output),
+            step_outputs={step_id: neutral(value) for step_id, value in result.step_outputs.items()},
             step_usage={
                 step_id: Usage(
                     model=usage.model,
@@ -117,4 +132,12 @@ class V0Driver:
                 for step_id, usage in steps.items()
             },
             total_cost_microcents=result.usage.total_cost_microcents if result.usage else 0,
+            stopped_early=result.stopped_early,
+            state=neutral(result.conversation_state) if result.stopped_early else None,
         )
+
+
+def neutral(value: Any) -> Any:
+    if isinstance(value, ConversationState) and value.status == ConversationStatus.INCOMPLETE:
+        return Incomplete(data=value.data, context=dict(value.context))
+    return value

@@ -1,7 +1,7 @@
 """The protocol every contract scenario is written against, and the neutral types it speaks."""
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from tests.contract.scripted import Script
@@ -42,6 +42,12 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Incomplete:
+    data: Any = None
+    context: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Failure:
     step: str
     cause: BaseException
@@ -54,6 +60,8 @@ class Outcome:
     step_usage: dict[str, Usage]
     total_cost_microcents: int
     failure: Failure | None = None
+    stopped_early: bool = False
+    state: Incomplete | None = None
 
 
 class Driver(Protocol):
