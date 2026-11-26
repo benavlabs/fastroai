@@ -17,7 +17,7 @@ from fastroai import (
     step,
 )
 from tests import conftest as suite_conftest
-from tests.contract.drivers.base import AgentStep, Failure, FunctionStep, Incomplete, Outcome, Usage
+from tests.contract.drivers.base import AgentStep, Failure, FeatureMissing, FunctionStep, Incomplete, Outcome, Usage
 from tests.contract.pricebook import PRICES, calculator
 from tests.contract.scripted import Script
 
@@ -142,6 +142,9 @@ class V0Driver:
             stopped_early=result.stopped_early,
             state=neutral(result.conversation_state) if result.stopped_early else None,
         )
+
+    def step_records(self, outcome: Outcome) -> list[Any]:
+        raise FeatureMissing("N-step-records")
 
 
 def neutral(value: Any) -> Any:
