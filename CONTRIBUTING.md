@@ -103,6 +103,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy fastroai --co
 
 Tests use `pytest-asyncio` with `asyncio_mode = "auto"`. Mock PydanticAI agents using `model="test"` or `TestModel()`.
 
+The test suite refuses real model requests: PydanticAI's `ALLOW_MODEL_REQUESTS` is off for the whole run, so a test that reaches a real provider fails with `RuntimeError` before anything is sent.
+
 ## Pull Request Process
 
 1. **Create feature branch**: `git checkout -b feature/your-feature`
