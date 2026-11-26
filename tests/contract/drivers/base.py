@@ -30,6 +30,8 @@ class AgentStep:
     agent: object
     prompt: Callable[[StepView], str]
     as_step: bool = False
+    skip: Callable[[StepView], bool] | None = None
+    skipped: Any = None
 
 
 @dataclass(frozen=True)

@@ -60,11 +60,16 @@ def agent_step(spec: AgentStep) -> Any:
     if not isinstance(agent, FastroAgent):
         raise TypeError(f"an agent step needs an agent built by driver.agent(), got {type(agent).__name__}")
     if spec.as_step:
+        if spec.skip is not None:
+            raise ValueError("an as_step agent step can't skip, because FastroAgent.as_step always calls the model")
         return agent.as_step(lambda ctx: spec.prompt(View(ctx)))
 
     @step
     async def run(ctx: StepContext[Any]) -> Any:
-        response = await ctx.run(agent, spec.prompt(View(ctx)))
+        view = View(ctx)
+        if spec.skip is not None and spec.skip(view):
+            return spec.skipped
+        response = await ctx.run(agent, spec.prompt(view))
         return response.output
 
     return run

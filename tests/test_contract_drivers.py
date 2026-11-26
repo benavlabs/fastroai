@@ -479,12 +479,16 @@ async def test_an_incomplete_without_data_or_context_keeps_both_empty() -> None:
     assert outcome.stopped_early
 
 
-@pytest.mark.parametrize(("options", "wrapped"), [({}, False), ({"as_step": False}, False), ({"as_step": True}, True)])
-def test_an_agent_step_is_built_through_as_step_only_when_asked(options: dict[str, bool], wrapped: bool) -> None:
+@pytest.mark.parametrize(("as_step", "wrapped"), [(None, False), (False, False), (True, True)])
+def test_an_agent_step_is_built_through_as_step_only_when_asked(as_step: bool | None, wrapped: bool) -> None:
     script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
     contract = driver()
+    agent = contract.agent(script)
+    spec = (
+        AgentStep(agent, lambda view: "go") if as_step is None else AgentStep(agent, lambda view: "go", as_step=as_step)
+    )
 
-    pipeline = contract.pipeline({"summarize": AgentStep(contract.agent(script), lambda view: "go", **options)}, {})
+    pipeline = contract.pipeline({"summarize": spec}, {})
 
     assert isinstance(pipeline, Pipeline)
     assert isinstance(pipeline.steps["summarize"], AgentStepWrapper) is wrapped
@@ -535,3 +539,47 @@ def test_an_as_step_agent_step_needs_an_agent_built_by_the_driver() -> None:
 
     with pytest.raises(TypeError, match="^an agent step needs an agent built by driver.agent\\(\\), got Script$"):
         driver().pipeline({"summarize": AgentStep(script, lambda view: "go", as_step=True)}, {})
+
+
+@pytest.mark.parametrize(("skip", "requests"), [(True, 0), pytest.param(False, 1, marks=pytest.mark.usage_call_break)])
+async def test_an_agent_step_whose_skip_holds_returns_its_skipped_value_without_calling_the_model(
+    skip: bool, requests: int
+) -> None:
+    script = Script("scripted-small", [text("two silences", usage=SMALL_USAGE)][:requests])
+
+    async def load(view: StepView) -> str:
+        return "segments"
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {
+            "load": FunctionStep(load),
+            "silences": AgentStep(
+                contract.agent(script),
+                lambda view: f"Find silences in {view.dependency('load')}",
+                skip=lambda view: view.input("skip_audio_checks") and view.dependency("load") == "segments",
+                skipped=[],
+            ),
+        },
+        {"silences": ["load"]},
+    )
+
+    outcome = await contract.run(pipeline, {"skip_audio_checks": skip})
+
+    assert outcome.step_outputs["silences"] == ([] if skip else "two silences")
+    assert set(outcome.step_usage) == (set() if skip else {"silences"})
+    assert len(script.requests) == requests
+    script.assert_consumed()
+
+
+def test_an_as_step_agent_step_cannot_skip() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+
+    with pytest.raises(
+        ValueError, match="^an as_step agent step can't skip, because FastroAgent.as_step always calls the model$"
+    ):
+        contract.pipeline(
+            {"summarize": AgentStep(contract.agent(script), lambda view: "go", as_step=True, skip=lambda view: True)},
+            {},
+        )
