@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic_ai import Agent
 
-from fastroai import FastroAgent, Pipeline, StepContext, step
+from fastroai import FastroAgent, Pipeline, PipelineConfig, StepConfig, StepContext, step
 from tests.contract.drivers.base import AgentStep, FunctionStep, Outcome, Usage
 from tests.contract.pricebook import PRICES, calculator
 from tests.contract.scripted import Script
@@ -16,6 +16,10 @@ MISSING = object()
 class View:
     def __init__(self, ctx: StepContext[Any]) -> None:
         self._ctx = ctx
+
+    @property
+    def deps(self) -> Any:
+        return self._ctx.deps
 
     def input(self, key: str) -> Any:
         value = self._ctx.get_input(key, MISSING)
@@ -62,7 +66,12 @@ class V0Driver:
         dependencies: Mapping[str, list[str]],
         *,
         output_step: str | None = None,
-    ) -> Pipeline[None, dict[str, Any], Any]:
+        step_timeouts: Mapping[str, float] | None = None,
+        timeout: float | None = None,
+    ) -> Pipeline[Any, dict[str, Any], Any]:
+        timeouts = dict(step_timeouts or {})
+        if unknown := sorted(set(timeouts) - set(steps)):
+            raise ValueError(f"step timeouts name unknown steps: {unknown}")
         return Pipeline(
             name="contract",
             steps={
@@ -71,12 +80,14 @@ class V0Driver:
             },
             dependencies=dict(dependencies),
             output_step=output_step,
+            config=None if timeout is None else PipelineConfig(timeout=timeout),
+            step_configs={step_id: StepConfig(timeout=seconds) for step_id, seconds in timeouts.items()},
         )
 
-    async def run(self, pipeline: object, inputs: dict[str, Any]) -> Outcome:
+    async def run(self, pipeline: object, inputs: dict[str, Any], *, deps: Any = None) -> Outcome:
         if not isinstance(pipeline, Pipeline):
             raise TypeError(f"run needs a pipeline built by driver.pipeline(), got {type(pipeline).__name__}")
-        result = await pipeline.execute(inputs, None)
+        result = await pipeline.execute(inputs, deps)
         steps = result.usage.steps if result.usage else {}
         return Outcome(
             output=result.output,

@@ -1,14 +1,19 @@
 """Self-tests for the contract drivers, run through the v0 driver."""
 
+import asyncio
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelRequest, UserPromptPart
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
+from fastroai import FastroAgent, Pipeline, StepExecutionError
 from tests.contract.drivers.base import AgentStep, Driver, FeatureMissing, FunctionStep, Outcome, StepView, Usage
 from tests.contract.drivers.v0 import V0Driver
-from tests.contract.pricebook import expected_microcents
+from tests.contract.pricebook import calculator, expected_microcents
+from tests.contract.recorders import Gate
 from tests.contract.scripted import Script, text
 from tests.test_conftest import use_the_repo_pytest_config
 
@@ -207,3 +212,98 @@ def test_an_agent_step_needs_an_agent_built_by_the_driver() -> None:
 async def test_run_needs_a_pipeline_built_by_the_driver() -> None:
     with pytest.raises(TypeError, match="^run needs a pipeline built by driver.pipeline\\(\\), got dict$"):
         await driver().run({"steps": []}, {})
+
+
+async def test_function_steps_read_the_deps_the_run_was_given() -> None:
+    progress: list[str] = []
+
+    async def load(view: StepView) -> str:
+        view.deps.append("load")
+        return "loaded"
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"load": FunctionStep(load)}, {}), {}, deps=progress)
+
+    assert (outcome.output, progress) == ("loaded", ["load"])
+
+
+async def test_deps_default_to_none() -> None:
+    async def read(view: StepView) -> Any:
+        return view.deps
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"read": FunctionStep(read)}, {}), {})
+
+    assert outcome.output is None
+
+
+def waiting_agent() -> FastroAgent[str]:
+    never = Gate("never", bound=5.0)
+
+    async def waits(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await never.wait()
+        raise AssertionError("the gate never opens")
+
+    return FastroAgent(agent=Agent(FunctionModel(waits, model_name="scripted-small")), cost_calculator=calculator())
+
+
+@pytest.mark.parametrize(
+    "timeouts", [{"step_timeouts": {"slow": 0.05}}, {"timeout": 0.05}], ids=["step timeout", "pipeline timeout"]
+)
+async def test_a_step_or_pipeline_timeout_bounds_the_agent_call_of_a_step(timeouts: dict[str, Any]) -> None:
+    contract = driver()
+    pipeline = contract.pipeline({"slow": AgentStep(waiting_agent(), lambda view: "go")}, {}, **timeouts)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    with pytest.raises(StepExecutionError) as raised:
+        await contract.run(pipeline, {})
+
+    assert isinstance(raised.value.original_error, TimeoutError)
+    assert 0.05 <= loop.time() - started < 1.0
+
+
+async def test_neither_timeout_bounds_the_body_of_a_function_step() -> None:
+    async def sleeps(view: StepView) -> str:
+        await asyncio.sleep(0.2)
+        return "finished"
+
+    contract = driver()
+    pipeline = contract.pipeline({"f": FunctionStep(sleeps)}, {}, step_timeouts={"f": 0.05}, timeout=0.05)
+
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome.output == "finished"
+
+
+def test_step_timeouts_and_the_pipeline_timeout_reach_the_v0_pipeline_config() -> None:
+    async def first(view: StepView) -> str:
+        return "first"
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"a": FunctionStep(first), "b": FunctionStep(first)}, {"b": ["a"]}, step_timeouts={"a": 0.2}, timeout=1.5
+    )
+
+    assert isinstance(pipeline, Pipeline)
+    assert pipeline.config is not None
+    assert pipeline.config.timeout == 1.5
+    assert {step_id: config.timeout for step_id, config in pipeline.step_configs.items()} == {"a": 0.2}
+
+
+def test_without_timeouts_the_v0_pipeline_has_no_config() -> None:
+    async def first(view: StepView) -> str:
+        return "first"
+
+    pipeline = driver().pipeline({"a": FunctionStep(first)}, {})
+
+    assert isinstance(pipeline, Pipeline)
+    assert (pipeline.config, pipeline.step_configs) == (None, {})
+
+
+def test_a_step_timeout_for_an_unknown_step_is_refused() -> None:
+    async def first(view: StepView) -> str:
+        return "first"
+
+    with pytest.raises(ValueError, match="^step timeouts name unknown steps: \\['missing'\\]$"):
+        driver().pipeline({"a": FunctionStep(first)}, {}, step_timeouts={"missing": 0.2})

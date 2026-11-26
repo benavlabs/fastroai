@@ -12,6 +12,9 @@ class FeatureMissing(Exception):  # noqa: N818
 
 
 class StepView(Protocol):
+    @property
+    def deps(self) -> Any: ...
+
     def input(self, key: str) -> Any: ...
 
     def dependency(self, step_id: str) -> Any: ...
@@ -57,6 +60,8 @@ class Driver(Protocol):
         dependencies: Mapping[str, list[str]],
         *,
         output_step: str | None = None,
+        step_timeouts: Mapping[str, float] | None = None,
+        timeout: float | None = None,
     ) -> object: ...
 
-    async def run(self, pipeline: object, inputs: dict[str, Any]) -> Outcome: ...
+    async def run(self, pipeline: object, inputs: dict[str, Any], *, deps: Any = None) -> Outcome: ...
