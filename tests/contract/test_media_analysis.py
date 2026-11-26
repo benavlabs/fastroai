@@ -244,6 +244,7 @@ async def test_the_pipeline_timeout_bounds_the_whole_run(driver: Driver) -> None
     assert outcome.failure is not None
     assert type(outcome.failure.cause) is TimeoutError
     assert loop.time() - started < 0.25
+    assert "persist" in analysis.intervals.ends
 
 
 @pytest.mark.new("N-step-records", since="1.0.0")
