@@ -10,7 +10,16 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from fastroai import FastroAgent, Pipeline, StepExecutionError
-from tests.contract.drivers.base import AgentStep, Driver, FeatureMissing, FunctionStep, Outcome, StepView, Usage
+from tests.contract.drivers.base import (
+    AgentStep,
+    Driver,
+    Failure,
+    FeatureMissing,
+    FunctionStep,
+    Outcome,
+    StepView,
+    Usage,
+)
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.pricebook import calculator, expected_microcents
 from tests.contract.recorders import Gate
@@ -147,8 +156,12 @@ async def test_reading_an_input_the_pipeline_was_not_given_fails_instead_of_read
     contract = driver()
     pipeline = contract.pipeline({"read": FunctionStep(read)}, {})
 
-    with pytest.raises(Exception, match="no pipeline input 'missing'"):
-        await contract.run(pipeline, {"document": "present"})
+    outcome = await contract.run(pipeline, {"document": "present"})
+
+    assert outcome.failure is not None
+    assert outcome.failure.step == "read"
+    assert type(outcome.failure.cause) is KeyError
+    assert outcome.failure.cause.args == ("no pipeline input 'missing'",)
 
 
 async def test_reading_a_step_on_the_same_level_fails_instead_of_reading_none() -> None:
@@ -161,8 +174,12 @@ async def test_reading_a_step_on_the_same_level_fails_instead_of_reading_none() 
     contract = driver()
     pipeline = contract.pipeline({"a": FunctionStep(first), "b": FunctionStep(second)}, {}, output_step="b")
 
-    with pytest.raises(Exception, match="'a' not a dependency of 'b'"):
-        await contract.run(pipeline, {})
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome.failure is not None
+    assert outcome.failure.step == "b"
+    assert type(outcome.failure.cause) is ValueError
+    assert "'a' not a dependency of 'b'" in str(outcome.failure.cause)
 
 
 async def test_a_step_input_given_as_none_is_read_as_none() -> None:
@@ -256,10 +273,11 @@ async def test_a_step_or_pipeline_timeout_bounds_the_agent_call_of_a_step(timeou
     loop = asyncio.get_running_loop()
     started = loop.time()
 
-    with pytest.raises(StepExecutionError) as raised:
-        await contract.run(pipeline, {})
+    outcome = await contract.run(pipeline, {})
 
-    assert isinstance(raised.value.original_error, TimeoutError)
+    assert outcome.failure is not None
+    assert outcome.failure.step == "slow"
+    assert type(outcome.failure.cause) is TimeoutError
     assert 0.05 <= loop.time() - started < 1.0
 
 
@@ -307,3 +325,97 @@ def test_a_step_timeout_for_an_unknown_step_is_refused() -> None:
 
     with pytest.raises(ValueError, match="^step timeouts name unknown steps: \\['missing'\\]$"):
         driver().pipeline({"a": FunctionStep(first)}, {}, step_timeouts={"missing": 0.2})
+
+
+class RenderError(Exception):
+    pass
+
+
+async def test_a_step_that_raises_comes_back_as_a_failure_naming_the_step_and_its_cause() -> None:
+    error = RenderError("bad clip")
+
+    async def load(view: StepView) -> str:
+        return "loaded"
+
+    async def render(view: StepView) -> str:
+        raise error
+
+    async def upload(view: StepView) -> str:
+        return "uploaded"
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"load": FunctionStep(load), "render": FunctionStep(render), "upload": FunctionStep(upload)},
+        {"render": ["load"], "upload": ["render"]},
+    )
+
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome == Outcome(
+        output=None,
+        step_outputs={},
+        step_usage={},
+        total_cost_microcents=0,
+        failure=Failure(step="render", cause=error),
+    )
+    assert outcome.failure is not None
+    assert outcome.failure.cause is error
+
+
+async def test_a_successful_run_has_no_failure() -> None:
+    async def load(view: StepView) -> str:
+        return "loaded"
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"load": FunctionStep(load)}, {}), {})
+
+    assert outcome.failure is None
+
+
+async def test_a_cancelled_step_is_stored_as_its_output_on_v0_not_a_failure() -> None:
+    async def stop(view: StepView) -> str:
+        raise asyncio.CancelledError("stopped")
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"stop": FunctionStep(stop)}, {}), {})
+
+    assert outcome.failure is None
+    assert list(outcome.step_outputs) == ["stop"]
+    assert type(outcome.step_outputs["stop"]) is asyncio.CancelledError
+    assert outcome.output is outcome.step_outputs["stop"]
+
+
+def raising_agent(error: Exception) -> FastroAgent[str]:
+    async def raises(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise error
+
+    return FastroAgent(agent=Agent(FunctionModel(raises, model_name="scripted-small")), cost_calculator=calculator())
+
+
+async def test_the_known_usage_break_escapes_as_a_step_error_so_usage_call_break_can_unwrap_it() -> None:
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"summarize": AgentStep(raising_agent(TypeError("'RunUsage' object is not callable")), lambda view: "go")}, {}
+    )
+
+    with pytest.raises(StepExecutionError) as raised:
+        await contract.run(pipeline, {})
+
+    assert raised.value.step_id == "summarize"
+    assert str(raised.value.original_error) == "'RunUsage' object is not callable"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TypeError("unsupported operand type(s) for +: 'RunUsage' and 'int'"),
+        ValueError("'RunUsage' object is not callable"),
+    ],
+)
+async def test_any_other_agent_error_comes_back_as_a_failure(error: Exception) -> None:
+    contract = driver()
+    pipeline = contract.pipeline({"summarize": AgentStep(raising_agent(error), lambda view: "go")}, {})
+
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome.failure == Failure(step="summarize", cause=error)

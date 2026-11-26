@@ -42,11 +42,18 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Failure:
+    step: str
+    cause: BaseException
+
+
+@dataclass(frozen=True)
 class Outcome:
     output: Any
     step_outputs: dict[str, Any]
     step_usage: dict[str, Usage]
     total_cost_microcents: int
+    failure: Failure | None = None
 
 
 class Driver(Protocol):

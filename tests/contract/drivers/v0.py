@@ -5,8 +5,9 @@ from typing import Any
 
 from pydantic_ai import Agent
 
-from fastroai import FastroAgent, Pipeline, PipelineConfig, StepConfig, StepContext, step
-from tests.contract.drivers.base import AgentStep, FunctionStep, Outcome, Usage
+from fastroai import FastroAgent, Pipeline, PipelineConfig, StepConfig, StepContext, StepExecutionError, step
+from tests import conftest as suite_conftest
+from tests.contract.drivers.base import AgentStep, Failure, FunctionStep, Outcome, Usage
 from tests.contract.pricebook import PRICES, calculator
 from tests.contract.scripted import Script
 
@@ -87,7 +88,19 @@ class V0Driver:
     async def run(self, pipeline: object, inputs: dict[str, Any], *, deps: Any = None) -> Outcome:
         if not isinstance(pipeline, Pipeline):
             raise TypeError(f"run needs a pipeline built by driver.pipeline(), got {type(pipeline).__name__}")
-        result = await pipeline.execute(inputs, deps)
+        try:
+            result = await pipeline.execute(inputs, deps)
+        except StepExecutionError as error:
+            cause = error.original_error
+            if type(cause) is TypeError and str(cause) == suite_conftest.USAGE_CALL_BREAK_MESSAGE:
+                raise
+            return Outcome(
+                output=None,
+                step_outputs={},
+                step_usage={},
+                total_cost_microcents=0,
+                failure=Failure(step=error.step_id, cause=cause),
+            )
         steps = result.usage.steps if result.usage else {}
         return Outcome(
             output=result.output,
