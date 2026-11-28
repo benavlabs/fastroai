@@ -62,6 +62,7 @@ def test_a_fix_test_is_xfail_strict_on_its_declared_exception_until_its_id_is_fi
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(contract_conftest, "fixed_ids", lambda: frozenset({"F-LISTED-PASSES", "F-LISTED-FAILS"}))
+    monkeypatch.setenv("COLUMNS", "500")
     use_the_repo_pytest_config(pytester)
     pytester.makeconftest(CONTRACT_HOOK)
     pytester.makepyfile(FIX_TESTS)
@@ -79,9 +80,9 @@ def test_a_fix_test_is_xfail_strict_on_its_declared_exception_until_its_id_is_fi
             "E       assert 1 == 2",
             "PASSED *::test_listed_passes",
             "XFAIL *::test_unlisted_fails - F-FAILS",
-            "FAILED *::test_unlisted_passes",
-            "FAILED *::test_unlisted_raises_another_exception",
-            "FAILED *::test_listed_fails",
+            "FAILED *::test_unlisted_passes - [[]XPASS(strict)[]] F-PASSES",
+            "FAILED *::test_unlisted_raises_another_exception - KeyError: 'not the declared exception'",
+            "FAILED *::test_listed_fails - assert 1 == 2",
         ]
     )
 
