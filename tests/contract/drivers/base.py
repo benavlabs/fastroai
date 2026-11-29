@@ -28,6 +28,7 @@ class Answer:
     request_count: int
     cost_microcents: int
     tool_calls: tuple[ToolCall, ...]
+    priced: bool | None
 
 
 class StepView(Protocol):
@@ -101,6 +102,7 @@ class Driver(Protocol):
         timeout: int | None = None,
         max_tokens: int | None = None,
         tools: Sequence[Callable[..., Awaitable[Any]]] = (),
+        priced: bool = True,
     ) -> object: ...
 
     def pipeline(

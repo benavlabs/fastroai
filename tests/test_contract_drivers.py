@@ -26,7 +26,7 @@ from tests.contract.drivers.base import (
     Usage,
 )
 from tests.contract.drivers.v0 import V0Driver
-from tests.contract.pricebook import calculator, expected_microcents
+from tests.contract.pricebook import UNPRICED, calculator, expected_microcents
 from tests.contract.recorders import Gate
 from tests.contract.scripted import Script, http_error, structured, text, tool_calls
 from tests.test_conftest import use_the_repo_pytest_config
@@ -198,9 +198,9 @@ async def test_a_step_input_given_as_none_is_read_as_none() -> None:
 
 
 def test_an_agent_needs_a_script_whose_model_the_pricebook_prices() -> None:
-    script = Script("scripted-unpriced", [text("hi", usage=SMALL_USAGE)])
+    script = Script(UNPRICED, [text("hi", usage=SMALL_USAGE)])
 
-    with pytest.raises(ValueError, match="^scripted model 'scripted-unpriced' has no pricebook price$"):
+    with pytest.raises(ValueError, match=f"^scripted model {UNPRICED!r} has no pricebook price$"):
         driver().agent(script)
 
 
@@ -245,13 +245,13 @@ def test_an_agent_given_no_escape_hatch_settings_has_none_of_them_set() -> None:
 
 @pytest.mark.parametrize(
     ("primary_model", "backup_model"),
-    [("scripted-small", "scripted-unpriced"), ("scripted-unpriced", "scripted-large")],
+    [("scripted-small", UNPRICED), (UNPRICED, "scripted-large")],
 )
 def test_an_agent_with_a_fallback_needs_both_scripts_priced(primary_model: str, backup_model: str) -> None:
     primary = Script(primary_model, [text("hi", usage=SMALL_USAGE)])
     backup = Script(backup_model, [text("hi", usage=SMALL_USAGE)])
 
-    with pytest.raises(ValueError, match="^scripted model 'scripted-unpriced' has no pricebook price$"):
+    with pytest.raises(ValueError, match=f"^scripted model {UNPRICED!r} has no pricebook price$"):
         driver().agent(primary, fallback=backup)
 
 
@@ -682,6 +682,7 @@ async def test_a_step_can_ask_an_agent_and_sees_the_fields_a_chat_template_store
         request_count=1,
         cost_microcents=cost,
         tool_calls=(),
+        priced=None,
     )
     assert outcome.step_usage["summarize"].cost_microcents == outcome.total_cost_microcents == cost
     assert prompts(script) == [["Summarize: a text"]]
@@ -905,3 +906,38 @@ async def test_an_answer_without_tool_calls_lists_none() -> None:
 
     assert answer.tool_calls == ()
     script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_an_agent_on_the_unpriced_model_runs_when_asked_for_and_v0_cannot_say_whether_it_was_priced() -> None:
+    script = Script(UNPRICED, [text("a reply", usage=SMALL_USAGE)])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(script, priced=False), "hello")
+
+    assert (answer.output, answer.model, answer.priced) == ("a reply", UNPRICED, None)
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_v0_cannot_say_whether_an_answer_from_a_priced_model_was_priced() -> None:
+    script = Script("scripted-small", [text("a reply", usage=SMALL_USAGE)])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(script), "hello")
+
+    assert answer.priced is None
+    script.assert_consumed()
+
+
+@pytest.mark.parametrize(
+    ("primary_model", "backup_model"),
+    [("scripted-small", None), (UNPRICED, "scripted-large")],
+    ids=["priced", "fallback"],
+)
+def test_priced_false_is_only_for_the_unpriced_model(primary_model: str, backup_model: str | None) -> None:
+    primary = Script(primary_model, [text("hi", usage=SMALL_USAGE)])
+    backup = None if backup_model is None else Script(backup_model, [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(ValueError, match=f"priced=False is only for {UNPRICED!r}"):
+        driver().agent(primary, fallback=backup, priced=False)

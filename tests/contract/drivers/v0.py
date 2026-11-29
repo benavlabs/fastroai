@@ -32,7 +32,7 @@ from tests.contract.drivers.base import (
     ToolCall,
     Usage,
 )
-from tests.contract.pricebook import PRICES, calculator
+from tests.contract.pricebook import PRICES, UNPRICED, calculator
 from tests.contract.scripted import Script
 
 MISSING = object()
@@ -72,6 +72,7 @@ def answer(response: ChatResponse[Any]) -> Answer:
         request_count=response.request_count,
         cost_microcents=response.cost_microcents,
         tool_calls=tuple(ToolCall(call["tool_name"], call["args"]) for call in response.tool_calls),
+        priced=None,
     )
 
 
@@ -121,10 +122,13 @@ class V0Driver:
         timeout: int | None = None,
         max_tokens: int | None = None,
         tools: Sequence[Callable[..., Awaitable[Any]]] = (),
+        priced: bool = True,
     ) -> FastroAgent[Any]:
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
-            if each.model_name not in PRICES:
+            if not priced and each.model_name != UNPRICED:
+                raise ValueError(f"priced=False is only for {UNPRICED!r}, got {each.model_name!r}")
+            if priced and each.model_name not in PRICES:
                 raise ValueError(f"scripted model {each.model_name!r} has no pricebook price")
         model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}

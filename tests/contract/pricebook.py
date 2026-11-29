@@ -28,6 +28,7 @@ PRICES: dict[str, Price] = {
     "scripted-small": Price(input=3, output=15, cache_read=1, cache_write=4),
     "scripted-large": Price(input=5, output=25, cache_read=2, cache_write=7),
 }
+UNPRICED = "scripted-unpriced"
 
 
 def calculator() -> CostCalculator:

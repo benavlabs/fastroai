@@ -15,6 +15,7 @@ from packaging.version import Version
 
 from tests import conftest as suite_conftest
 from tests.contract import conftest as contract_conftest
+from tests.contract.pricebook import PRICES, UNPRICED
 from tests.contract.test_guard import GUARD_FLAG
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +100,13 @@ def guarded(request: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         ):
             return True
     return False
+
+
+def test_the_intro_names_the_one_scripted_model_the_pricebook_leaves_unpriced() -> None:
+    intro = DOC.read_text().split("\n## ")[0]
+    assert UNPRICED not in PRICES
+    assert UNPRICED in codes(intro)
+    assert "priced=False" in codes(intro)
 
 
 def test_the_doc_is_in_the_mkdocs_nav() -> None:
