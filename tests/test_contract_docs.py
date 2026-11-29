@@ -109,6 +109,15 @@ def test_the_intro_names_the_one_scripted_model_the_pricebook_leaves_unpriced() 
     assert "priced=False" in codes(intro)
 
 
+def test_the_intro_explains_a_red_streaming_keep_on_an_unpinned_cell() -> None:
+    intro = DOC.read_text().split("\n## ")[0]
+    assert "tests/contract/test_streaming.py" in codes(intro)
+    for job in ("compat", "contract-locked"):
+        cells = JOBS[job]["strategy"]["matrix"]["pydantic-ai"]
+        unpinned = {cell["name"] for cell in cells if "==" not in cell["spec"]}
+        assert unpinned == {span for span in codes(intro) if span in {cell["name"] for cell in cells}}
+
+
 def test_the_doc_is_in_the_mkdocs_nav() -> None:
     nav: list[Any] = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=MkDocsLoader)["nav"]
     assert {"Contract Suite": "contract.md"} in nav
