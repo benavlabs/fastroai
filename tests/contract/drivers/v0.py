@@ -24,6 +24,7 @@ from tests import conftest as suite_conftest
 from tests.contract.drivers.base import (
     AgentStep,
     Answer,
+    Chunk,
     Failure,
     FeatureMissing,
     FunctionStep,
@@ -33,6 +34,7 @@ from tests.contract.drivers.base import (
     Usage,
 )
 from tests.contract.pricebook import PRICES, UNPRICED, calculator
+from tests.contract.recorders import Pace
 from tests.contract.scripted import Script
 
 MISSING = object()
@@ -210,6 +212,17 @@ class V0Driver:
         history = [message(role, content) for role, content in message_history]
         settings = None if model_settings is None else cast(ModelSettings, dict(model_settings))
         return answer(await agent.run(prompt, message_history=history or None, model_settings=settings))
+
+    async def stream(self, agent: object, prompt: str, *, pace: Pace | None = None) -> list[Chunk]:
+        if not isinstance(agent, FastroAgent):
+            raise TypeError(f"stream needs an agent built by driver.agent(), got {type(agent).__name__}")
+        chunks = []
+        async for chunk in agent.run_stream(prompt):
+            usage = None if chunk.usage_data is None else answer(chunk.usage_data)
+            chunks.append(Chunk(content=chunk.content, is_final=chunk.is_final, usage=usage))
+            if pace is not None and not chunk.is_final:
+                pace.received()
+        return chunks
 
     def step_records(self, outcome: Outcome) -> list[Any]:
         raise FeatureMissing("N-step-records")

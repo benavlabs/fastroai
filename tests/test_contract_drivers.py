@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -27,8 +27,8 @@ from tests.contract.drivers.base import (
 )
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.pricebook import UNPRICED, calculator, expected_microcents
-from tests.contract.recorders import Gate
-from tests.contract.scripted import Script, http_error, structured, text, tool_calls
+from tests.contract.recorders import Gate, Pace
+from tests.contract.scripted import Script, http_error, streamed, streamed_structured, structured, text, tool_calls
 from tests.test_conftest import use_the_repo_pytest_config
 
 SMALL_USAGE = RequestUsage(input_tokens=120, output_tokens=30, cache_read_tokens=20)
@@ -941,3 +941,60 @@ def test_priced_false_is_only_for_the_unpriced_model(primary_model: str, backup_
 
     with pytest.raises(ValueError, match=f"priced=False is only for {UNPRICED!r}"):
         driver().agent(primary, fallback=backup, priced=False)
+
+
+@pytest.mark.usage_call_break
+async def test_a_paced_stream_comes_back_one_chunk_per_streamed_chunk_and_a_final_chunk_with_the_answer() -> None:
+    pace = Pace("greeting")
+    script = Script("scripted-small", [streamed("Hello", " brave", " world", pace=pace)])
+    contract = driver()
+
+    chunks = await contract.stream(contract.agent(script), "greet me", pace=pace)
+
+    assert [chunk.is_final for chunk in chunks] == [False, False, False, True]
+    assert all(chunk.content and chunk.usage is None for chunk in chunks[:-1])
+    final = chunks[-1].usage
+    assert final is not None
+    assert (final.content, final.model, final.input_tokens, final.output_tokens) == (
+        "Hello brave world",
+        "scripted-small",
+        50,
+        3,
+    )
+    assert final.cost_microcents == expected_microcents(
+        "scripted-small", RequestUsage(input_tokens=50, output_tokens=3)
+    )
+    assert pace.received_count == 3
+    assert prompts(script) == [["greet me"]]
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_an_unpaced_stream_comes_back_merged_by_the_debounce() -> None:
+    script = Script("scripted-small", [streamed("Hello", " brave", " world")])
+    contract = driver()
+
+    chunks = await contract.stream(contract.agent(script), "greet me")
+
+    assert [chunk.is_final for chunk in chunks] == [False, True]
+    assert prompts(script) == [["greet me"]]
+    script.assert_consumed()
+
+
+async def test_a_stream_needs_an_agent_built_by_the_driver() -> None:
+    script = Script("scripted-small", [streamed("hi")])
+
+    with pytest.raises(TypeError, match="^stream needs an agent built by driver.agent\\(\\), got Script$"):
+        await driver().stream(script, "hello")
+
+    assert script.requests == []
+
+
+async def test_a_stream_of_structured_output_lets_the_agent_error_through_after_its_one_request() -> None:
+    script = Script("scripted-small", [streamed_structured('{"label": ', '"clear", "score": 9}')])
+    contract = driver()
+
+    with pytest.raises(UserError):
+        await contract.stream(contract.agent(script, output_type=Verdict), "judge")
+
+    assert prompts(script) == [["judge"]]

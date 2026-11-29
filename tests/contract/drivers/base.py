@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from tests.contract.recorders import Pace
 from tests.contract.scripted import Script
 
 
@@ -29,6 +30,13 @@ class Answer:
     cost_microcents: int
     tool_calls: tuple[ToolCall, ...]
     priced: bool | None
+
+
+@dataclass(frozen=True)
+class Chunk:
+    content: str
+    is_final: bool
+    usage: Answer | None
 
 
 class StepView(Protocol):
@@ -125,6 +133,8 @@ class Driver(Protocol):
         model_settings: Mapping[str, Any] | None = None,
         message_history: Sequence[tuple[str, str]] = (),
     ) -> Answer: ...
+
+    async def stream(self, agent: object, prompt: str, *, pace: Pace | None = None) -> list[Chunk]: ...
 
     def step_records(self, outcome: Outcome) -> list[Any]: ...
 
