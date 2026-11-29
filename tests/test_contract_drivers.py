@@ -22,12 +22,13 @@ from tests.contract.drivers.base import (
     Incomplete,
     Outcome,
     StepView,
+    ToolCall,
     Usage,
 )
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.pricebook import calculator, expected_microcents
 from tests.contract.recorders import Gate
-from tests.contract.scripted import Script, http_error, structured, text
+from tests.contract.scripted import Script, http_error, structured, text, tool_calls
 from tests.test_conftest import use_the_repo_pytest_config
 
 SMALL_USAGE = RequestUsage(input_tokens=120, output_tokens=30, cache_read_tokens=20)
@@ -680,6 +681,7 @@ async def test_a_step_can_ask_an_agent_and_sees_the_fields_a_chat_template_store
         total_tokens=150,
         request_count=1,
         cost_microcents=cost,
+        tool_calls=(),
     )
     assert outcome.step_usage["summarize"].cost_microcents == outcome.total_cost_microcents == cost
     assert prompts(script) == [["Summarize: a text"]]
@@ -863,4 +865,43 @@ async def test_a_standalone_ask_lets_an_agent_error_through_unchanged() -> None:
         await contract.ask(contract.agent(script), "hello")
 
     assert (raised.value.status_code, raised.value.model_name) == (400, "scripted-small")
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_an_agent_runs_the_tools_it_is_given_and_the_answer_lists_each_call_in_order() -> None:
+    script = Script(
+        "scripted-small",
+        [
+            tool_calls(("lookup", {"code": "A1"}), ("convert", {"amount": 3}), usage=SMALL_USAGE),
+            text("A1 is 3 euros", usage=LARGE_USAGE),
+        ],
+    )
+    ran: list[tuple[str, Any]] = []
+
+    async def lookup(code: str) -> str:
+        ran.append(("lookup", code))
+        return f"found {code}"
+
+    async def convert(amount: int) -> str:
+        ran.append(("convert", amount))
+        return f"{amount} euros"
+
+    contract = driver()
+    answer = await contract.ask(contract.agent(script, tools=[lookup, convert]), "price A1")
+
+    assert ran == [("lookup", "A1"), ("convert", 3)]
+    assert answer.tool_calls == (ToolCall("lookup", {"code": "A1"}), ToolCall("convert", {"amount": 3}))
+    assert (answer.output, answer.request_count) == ("A1 is 3 euros", 2)
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_an_answer_without_tool_calls_lists_none() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(script), "hello")
+
+    assert answer.tool_calls == ()
     script.assert_consumed()

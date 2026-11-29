@@ -1,6 +1,6 @@
 """The driver for the FastroAI 0.6 API."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, cast
 
 from pydantic_ai import Agent
@@ -29,6 +29,7 @@ from tests.contract.drivers.base import (
     FunctionStep,
     Incomplete,
     Outcome,
+    ToolCall,
     Usage,
 )
 from tests.contract.pricebook import PRICES, calculator
@@ -70,6 +71,7 @@ def answer(response: ChatResponse[Any]) -> Answer:
         total_tokens=response.total_tokens,
         request_count=response.request_count,
         cost_microcents=response.cost_microcents,
+        tool_calls=tuple(ToolCall(call["tool_name"], call["args"]) for call in response.tool_calls),
     )
 
 
@@ -118,6 +120,7 @@ class V0Driver:
         temperature: float | None = None,
         timeout: int | None = None,
         max_tokens: int | None = None,
+        tools: Sequence[Callable[..., Awaitable[Any]]] = (),
     ) -> FastroAgent[Any]:
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
@@ -126,7 +129,9 @@ class V0Driver:
         model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}
         settings: dict[str, Any] = {name: value for name, value in given.items() if value is not None}
-        return FastroAgent(agent=Agent(model, output_type=output_type), cost_calculator=calculator(), **settings)
+        return FastroAgent(
+            agent=Agent(model, output_type=output_type, tools=list(tools)), cost_calculator=calculator(), **settings
+        )
 
     def pipeline(
         self,

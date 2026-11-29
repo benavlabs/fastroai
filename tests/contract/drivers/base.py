@@ -12,6 +12,12 @@ class FeatureMissing(Exception):  # noqa: N818
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Answer:
     output: Any
     content: str
@@ -21,6 +27,7 @@ class Answer:
     total_tokens: int
     request_count: int
     cost_microcents: int
+    tool_calls: tuple[ToolCall, ...]
 
 
 class StepView(Protocol):
@@ -93,6 +100,7 @@ class Driver(Protocol):
         temperature: float | None = None,
         timeout: int | None = None,
         max_tokens: int | None = None,
+        tools: Sequence[Callable[..., Awaitable[Any]]] = (),
     ) -> object: ...
 
     def pipeline(
