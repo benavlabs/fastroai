@@ -1,6 +1,7 @@
 """FunctionModels that answer from a fixed script and record every request they get."""
 
 import dataclasses
+import json
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NoReturn
@@ -21,7 +22,7 @@ class ScriptError(Exception):
 @dataclass(frozen=True)
 class Reply:
     kind: Literal["text", "tool_calls", "structured"]
-    content: str | tuple[tuple[str, dict[str, Any]], ...] | dict[str, Any]
+    content: str | tuple[tuple[str, dict[str, Any] | str], ...] | dict[str, Any]
     usage: RequestUsage
     meet: Meeting | None = None
     span: tuple[Intervals, str] | None = None
@@ -38,10 +39,20 @@ def text(
     return Reply("text", content, usage, meet, span)
 
 
-def tool_calls(*calls: tuple[str, dict[str, Any]], usage: RequestUsage) -> Reply:
+def tool_calls(*calls: tuple[str, dict[str, Any] | str], usage: RequestUsage) -> Reply:
     if not calls:
         raise ValueError("a tool_calls reply needs at least one tool call")
+    for name, args in calls:
+        if isinstance(args, str) and not isinstance(json_object(args), dict):
+            raise ValueError(f"tool call {name!r} has string args that are not a JSON object: {args}")
     return Reply("tool_calls", calls, usage)
+
+
+def json_object(args: str) -> Any:
+    try:
+        return json.loads(args)
+    except json.JSONDecodeError:
+        return None
 
 
 def structured(

@@ -1,6 +1,7 @@
 """Self-tests for the contract suite's helpers."""
 
 import asyncio
+import re
 from typing import Any
 
 import pytest
@@ -128,6 +129,33 @@ async def test_tool_call_replies_run_the_tools_and_their_results_reach_the_next_
         ("call-1-2", "found B2"),
     ]
     script.assert_consumed()
+
+
+async def test_tool_call_args_sent_as_a_json_string_reach_the_tool_parsed_and_stay_a_string_on_the_response() -> None:
+    script = Script(
+        "scripted-tools",
+        [tool_calls(("lookup", '{"code": "A1"}'), usage=TOOL_USAGE), text("found", usage=FINAL_USAGE)],
+    )
+    agent = Agent(script.model)
+    seen = []
+
+    @agent.tool_plain
+    def lookup(code: str) -> str:
+        seen.append(code)
+        return f"found {code}"
+
+    result = await agent.run("look it up")
+
+    assert seen == ["A1"]
+    (call,) = parts_of(responses(result)[0], ToolCallPart)
+    assert (call.tool_name, call.args) == ("lookup", '{"code": "A1"}')
+    script.assert_consumed()
+
+
+@pytest.mark.parametrize("args", ["not json", "[1, 2]", '"A1"'])
+def test_tool_call_args_given_as_a_string_must_be_a_json_object(args: str) -> None:
+    with pytest.raises(ValueError, match=f"'lookup'.*not a JSON object.*{re.escape(args)}"):
+        tool_calls(("lookup", args), usage=TOOL_USAGE)
 
 
 async def test_a_structured_reply_becomes_the_agent_output() -> None:
