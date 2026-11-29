@@ -16,7 +16,7 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 
 from fastroai import CostCalculator, FastroAgent
 from tests.contract.pricebook import PRICES, Price, calculator, expected_microcents
-from tests.contract.recorders import Gate, Intervals, Meeting, Progress
+from tests.contract.recorders import Gate, Intervals, Meeting, Pace, Progress
 from tests.contract.scripted import Script, ScriptError, http_error, streamed, structured, text, tool_calls
 from tests.contract.test_no_mock import mock_uses
 
@@ -386,6 +386,40 @@ async def test_a_plain_request_for_a_streamed_reply_is_recorded_as_a_script_erro
         script.assert_consumed()
 
 
+async def texts_under_the_default_debounce(script: Script, pace: Pace | None) -> list[str]:
+    texts = []
+    async with Agent(script.model).run_stream("greet me") as stream:
+        async for text in stream.stream_text():
+            texts.append(text)
+            if pace is not None:
+                pace.received()
+    return texts
+
+
+async def test_a_paced_stream_reaches_the_consumer_one_chunk_at_a_time_and_an_unpaced_one_arrives_merged() -> None:
+    pace = Pace("greeting")
+    paced = Script("scripted-stream", [streamed("Hello", " brave", " world", pace=pace)])
+    unpaced = Script("scripted-stream", [streamed("Hello", " brave", " world")])
+
+    assert await texts_under_the_default_debounce(paced, pace) == ["Hello", "Hello brave", "Hello brave world"]
+    assert await texts_under_the_default_debounce(unpaced, None) == ["Hello brave world"]
+    assert pace.received_count == 3
+    paced.assert_consumed()
+    unpaced.assert_consumed()
+
+
+async def test_a_paced_chunk_whose_previous_one_was_never_received_is_a_script_error() -> None:
+    pace = Pace("greeting", bound=0.05)
+    script = Script("scripted-stream", [streamed("Hello", " world", pace=pace)])
+    message = r"^request 1: gate 'greeting chunk 1' did not open within 0.05s$"
+
+    with pytest.raises(ScriptError, match=message):
+        await texts_under_the_default_debounce(script, None)
+
+    with pytest.raises(AssertionError, match=message[1:-1]):
+        script.assert_consumed()
+
+
 def test_a_streamed_reply_needs_at_least_one_chunk() -> None:
     with pytest.raises(ValueError, match="at least one chunk"):
         streamed()
@@ -746,11 +780,13 @@ async def test_a_meeting_whose_party_was_cancelled_fails_the_next_arrival() -> N
 
 
 @pytest.mark.parametrize("bound", [0, -1.0])
-def test_a_gate_and_a_meeting_need_a_positive_bound(bound: float) -> None:
+def test_a_gate_a_meeting_and_a_pace_need_a_positive_bound(bound: float) -> None:
     with pytest.raises(ValueError, match="^a wait bound must be positive"):
         Gate("ready", bound=bound)
     with pytest.raises(ValueError, match="^a wait bound must be positive"):
         Meeting("pair", parties=2, bound=bound)
+    with pytest.raises(ValueError, match="^a wait bound must be positive"):
+        Pace("greeting", bound=bound)
 
 
 @pytest.mark.parametrize("parties", [0, 1])

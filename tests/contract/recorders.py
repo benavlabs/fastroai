@@ -78,6 +78,24 @@ class Gate:
             raise AssertionError(f"gate {self.name!r} did not open within {self.bound}s") from None
 
 
+class Pace:
+    def __init__(self, name: str, *, bound: float = BOUND) -> None:
+        self.name = name
+        self.bound = _checked(bound)
+        self.received_count = 0
+        self._gates: dict[int, Gate] = {}
+
+    def _gate(self, number: int) -> Gate:
+        return self._gates.setdefault(number, Gate(f"{self.name} chunk {number}", bound=self.bound))
+
+    def received(self) -> None:
+        self.received_count += 1
+        self._gate(self.received_count).open()
+
+    async def before(self, position: int) -> None:
+        await self._gate(position - 1).wait()
+
+
 class Meeting:
     def __init__(self, name: str, *, parties: int, bound: float = BOUND) -> None:
         if parties < 2:

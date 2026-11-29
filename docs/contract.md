@@ -2,7 +2,7 @@
 
 **The behaviour FastroAI keeps, fixes or adds from one release to the next.**
 
-`tests/contract` holds scenarios written once against a small driver, so the same assertions run against the 0.6 API today and the 1.0 API later. They only check what a user can observe: outputs, step outputs, usage, cost, errors, the requests that reached the model and timing. Scripted models from `tests/contract/scripted.py` answer the scenarios' requests, prices come from `tests/contract/pricebook.py` so every cost is an exact number of microcents, and `tests/contract/recorders.py` records timing and progress without sleeps. One scripted model, `scripted-unpriced`, has no price on purpose, so a scenario can check what FastroAI reports for a model it can't price; a driver builds an agent on it only when the scenario asks for `priced=False`.
+`tests/contract` holds scenarios written once against a small driver, so the same assertions run against the 0.6 API today and the 1.0 API later. They only check what a user can observe: outputs, step outputs, usage, cost, errors, the requests that reached the model and timing. Scripted models from `tests/contract/scripted.py` answer the scenarios' requests, prices come from `tests/contract/pricebook.py` so every cost is an exact number of microcents, and `tests/contract/recorders.py` records timing and progress without sleeps. A paced streamed reply still waits out PydanticAI's stream debounce between chunks, so each chunk reaches the consumer on its own. One scripted model, `scripted-unpriced`, has no price on purpose, so a scenario can check what FastroAI reports for a model it can't price; a driver builds an agent on it only when the scenario asks for `priced=False`.
 
 ## Markers
 

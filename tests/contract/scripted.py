@@ -12,7 +12,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
 
-from tests.contract.recorders import Intervals, Meeting
+from tests.contract.recorders import Intervals, Meeting, Pace
 
 
 class ScriptError(Exception):
@@ -81,14 +81,15 @@ def http_error(status: int) -> HTTPError:
 @dataclass(frozen=True)
 class Streamed:
     chunks: tuple[str, ...]
+    pace: Pace | None = None
 
     def __post_init__(self) -> None:
         if not self.chunks:
             raise ValueError("a streamed reply needs at least one chunk")
 
 
-def streamed(*chunks: str) -> Streamed:
-    return Streamed(chunks)
+def streamed(*chunks: str, pace: Pace | None = None) -> Streamed:
+    return Streamed(chunks, pace)
 
 
 @dataclass(frozen=True)
@@ -143,9 +144,14 @@ class Script:
         return ModelResponse(parts=self._parts(reply, info, number), usage=reply.usage)
 
     async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-        _, reply = self._next(messages, info, stream=True)
+        number, reply = self._next(messages, info, stream=True)
         assert isinstance(reply, Streamed)
-        for chunk in reply.chunks:
+        for position, chunk in enumerate(reply.chunks, start=1):
+            if position > 1 and reply.pace is not None:
+                try:
+                    await reply.pace.before(position)
+                except AssertionError as error:
+                    self._fail(f"request {number}: {error}")
             yield chunk
 
     def _parts(self, reply: Reply, info: AgentInfo, number: int) -> list[ModelResponsePart]:
