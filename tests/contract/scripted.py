@@ -43,9 +43,13 @@ def tool_calls(*calls: tuple[str, dict[str, Any] | str], usage: RequestUsage) ->
     if not calls:
         raise ValueError("a tool_calls reply needs at least one tool call")
     for name, args in calls:
-        if isinstance(args, str) and not isinstance(json_object(args), dict):
-            raise ValueError(f"tool call {name!r} has string args that are not a JSON object: {args}")
+        checked_args(name, args)
     return Reply("tool_calls", calls, usage)
+
+
+def checked_args(name: str, args: dict[str, Any] | str) -> None:
+    if isinstance(args, str) and not isinstance(json_object(args), dict):
+        raise ValueError(f"tool call {name!r} has string args that are not a JSON object: {args}")
 
 
 def json_object(args: str) -> Any:
@@ -83,14 +87,19 @@ class Streamed:
     chunks: tuple[str, ...]
     pace: Pace | None = None
     structured: bool = False
+    tool_call: tuple[str, dict[str, Any] | str] | None = None
 
     def __post_init__(self) -> None:
         if not self.chunks:
             raise ValueError("a streamed reply needs at least one chunk")
 
 
-def streamed(*chunks: str, pace: Pace | None = None) -> Streamed:
-    return Streamed(chunks, pace)
+def streamed(
+    *chunks: str, pace: Pace | None = None, tool_call: tuple[str, dict[str, Any] | str] | None = None
+) -> Streamed:
+    if tool_call is not None:
+        checked_args(*tool_call)
+    return Streamed(chunks, pace, tool_call=tool_call)
 
 
 def streamed_structured(*fragments: str, pace: Pace | None = None) -> Streamed:
@@ -174,6 +183,15 @@ class Script:
                 }
             else:
                 yield chunk
+        if reply.tool_call is not None:
+            name, args = reply.tool_call
+            yield {
+                0: DeltaToolCall(
+                    name=name,
+                    json_args=args if isinstance(args, str) else json.dumps(args),
+                    tool_call_id=f"call-{number}-1",
+                )
+            }
 
     def _parts(self, reply: Reply, info: AgentInfo, number: int) -> list[ModelResponsePart]:
         if reply.kind == "text":

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage, RunUsage
@@ -485,6 +485,33 @@ async def test_a_streamed_structured_reply_needs_exactly_one_output_tool_or_it_i
 def test_a_streamed_structured_reply_must_join_into_a_json_object(fragments: tuple[str, ...]) -> None:
     with pytest.raises(ValueError, match="streamed structured reply"):
         streamed_structured(*fragments)
+
+
+@pytest.mark.parametrize("args", [{"code": "A1"}, '{"code": "A1"}'], ids=["dict args", "string args"])
+async def test_a_streamed_reply_can_end_in_a_tool_call_after_its_text(args: dict[str, Any] | str) -> None:
+    script = Script("scripted-stream", [streamed("Checking", " now", tool_call=("lookup", args))])
+    agent = Agent(script.model)
+
+    @agent.tool_plain
+    def lookup(code: str) -> str:
+        return f"found {code}"
+
+    async with agent.run_stream("look it up") as stream:
+        deltas = [delta async for delta in stream.stream_text(delta=True, debounce_by=None)]
+        response = next(message for message in stream.all_messages() if isinstance(message, ModelResponse))
+
+    assert deltas == ["Checking", " now"]
+    assert [type(part).__name__ for part in response.parts] == ["TextPart", "ToolCallPart"]
+    assert [part.content for part in parts_of(response, TextPart)] == ["Checking now"]
+    assert [(call.tool_name, call.args_as_dict(), call.tool_call_id) for call in parts_of(response, ToolCallPart)] == [
+        ("lookup", {"code": "A1"}, "call-1-1")
+    ]
+    assert len(script.requests) == 1
+
+
+def test_a_streamed_reply_refuses_tool_call_string_args_that_are_not_a_json_object() -> None:
+    with pytest.raises(ValueError, match="'lookup'.*not a JSON object"):
+        streamed("Checking", tool_call=("lookup", "not json"))
 
 
 def test_a_streamed_reply_needs_at_least_one_chunk() -> None:
