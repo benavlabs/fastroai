@@ -4,7 +4,9 @@ import asyncio
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -12,6 +14,7 @@ from pydantic_ai.usage import RequestUsage
 from fastroai import AgentStepWrapper, FastroAgent, Pipeline, StepExecutionError
 from tests.contract.drivers.base import (
     AgentStep,
+    Answer,
     Driver,
     Failure,
     FeatureMissing,
@@ -24,7 +27,7 @@ from tests.contract.drivers.base import (
 from tests.contract.drivers.v0 import V0Driver
 from tests.contract.pricebook import calculator, expected_microcents
 from tests.contract.recorders import Gate
-from tests.contract.scripted import Script, text
+from tests.contract.scripted import Script, http_error, structured, text
 from tests.test_conftest import use_the_repo_pytest_config
 
 SMALL_USAGE = RequestUsage(input_tokens=120, output_tokens=30, cache_read_tokens=20)
@@ -583,3 +586,118 @@ def test_an_as_step_agent_step_cannot_skip() -> None:
             {"summarize": AgentStep(contract.agent(script), lambda view: "go", as_step=True, skip=lambda view: True)},
             {},
         )
+
+
+@pytest.mark.usage_call_break
+async def test_a_step_can_ask_an_agent_and_sees_the_fields_a_chat_template_stores() -> None:
+    script = Script("scripted-small", [text("a summary", usage=SMALL_USAGE)])
+    contract = driver()
+    agent = contract.agent(script)
+
+    async def summarize(view: StepView) -> Answer:
+        return await view.ask(agent, f"Summarize: {view.input('document')}")
+
+    outcome = await contract.run(contract.pipeline({"summarize": FunctionStep(summarize)}, {}), {"document": "a text"})
+
+    cost = expected_microcents("scripted-small", SMALL_USAGE)
+    assert outcome.output == Answer(
+        output="a summary",
+        content="a summary",
+        model="scripted-small",
+        input_tokens=120,
+        output_tokens=30,
+        total_tokens=150,
+        request_count=1,
+        cost_microcents=cost,
+    )
+    assert outcome.step_usage["summarize"].cost_microcents == outcome.total_cost_microcents == cost
+    assert prompts(script) == [["Summarize: a text"]]
+    script.assert_consumed()
+
+
+class Verdict(BaseModel):
+    label: str
+    score: int
+
+
+@pytest.mark.usage_call_break
+async def test_an_answer_keeps_the_typed_output_apart_from_its_content_and_counts_every_request() -> None:
+    script = Script(
+        "scripted-small",
+        [
+            structured({"label": "clear"}, usage=SMALL_USAGE),
+            structured({"label": "clear", "score": 9}, usage=LARGE_USAGE),
+        ],
+    )
+    agent = FastroAgent(agent=Agent(script.model, output_type=Verdict), cost_calculator=calculator())
+
+    async def judge(view: StepView) -> Answer:
+        return await view.ask(agent, "judge")
+
+    contract = driver()
+    outcome = await contract.run(contract.pipeline({"judge": FunctionStep(judge)}, {}), {})
+
+    answer = outcome.output
+    assert answer.output == Verdict(label="clear", score=9)
+    assert answer.content == str(Verdict(label="clear", score=9))
+    assert answer.content != answer.output
+    assert (answer.request_count, answer.input_tokens, answer.output_tokens) == (2, 320, 70)
+    script.assert_consumed()
+
+
+async def test_an_agent_error_reaches_the_step_body_unchanged_so_the_step_can_catch_it() -> None:
+    script = Script("scripted-small", [http_error(400)])
+    contract = driver()
+    agent = contract.agent(script)
+
+    async def summarize(view: StepView) -> Any:
+        try:
+            return await view.ask(agent, "go")
+        except ModelHTTPError as error:
+            return ("skipped", error.status_code, error.model_name)
+
+    outcome = await contract.run(contract.pipeline({"summarize": FunctionStep(summarize)}, {}), {})
+
+    assert outcome.failure is None
+    assert outcome.output == ("skipped", 400, "scripted-small")
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_a_step_that_asks_twice_reports_each_answer_and_their_summed_usage() -> None:
+    small = Script("scripted-small", [text("a draft", usage=SMALL_USAGE)])
+    large = Script("scripted-large", [text("a review", usage=LARGE_USAGE)])
+    contract = driver()
+    drafter, reviewer = contract.agent(small), contract.agent(large)
+
+    async def draft_and_review(view: StepView) -> tuple[Answer, Answer]:
+        draft = await view.ask(drafter, "draft")
+        return draft, await view.ask(reviewer, f"review: {draft.content}")
+
+    outcome = await contract.run(contract.pipeline({"write": FunctionStep(draft_and_review)}, {}), {})
+
+    draft, review = outcome.output
+    small_cost = expected_microcents("scripted-small", SMALL_USAGE)
+    large_cost = expected_microcents("scripted-large", LARGE_USAGE)
+    assert (draft.model, draft.content, draft.cost_microcents) == ("scripted-small", "a draft", small_cost)
+    assert (review.model, review.content, review.cost_microcents) == ("scripted-large", "a review", large_cost)
+    usage = outcome.step_usage["write"]
+    assert (usage.input_tokens, usage.output_tokens, usage.cost_microcents) == (320, 70, small_cost + large_cost)
+    assert prompts(large) == [["review: a draft"]]
+    small.assert_consumed()
+    large.assert_consumed()
+
+
+async def test_a_step_can_only_ask_an_agent_built_by_the_driver() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+
+    async def summarize(view: StepView) -> Answer:
+        return await view.ask(script, "go")
+
+    outcome = await contract.run(contract.pipeline({"summarize": FunctionStep(summarize)}, {}), {})
+
+    assert outcome.failure is not None
+    assert type(outcome.failure.cause) is TypeError
+    assert str(outcome.failure.cause) == "a step can only ask an agent built by driver.agent(), got Script"
+    assert script.requests == []

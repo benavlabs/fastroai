@@ -11,6 +11,18 @@ class FeatureMissing(Exception):  # noqa: N818
     """The driver under test lacks a capability the scenario asks for."""
 
 
+@dataclass(frozen=True)
+class Answer:
+    output: Any
+    content: str
+    model: str | None
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    request_count: int
+    cost_microcents: int
+
+
 class StepView(Protocol):
     @property
     def deps(self) -> Any: ...
@@ -18,6 +30,8 @@ class StepView(Protocol):
     def input(self, key: str) -> Any: ...
 
     def dependency(self, step_id: str) -> Any: ...
+
+    async def ask(self, agent: object, prompt: str) -> Answer: ...
 
 
 @dataclass(frozen=True)

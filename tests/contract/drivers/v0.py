@@ -6,6 +6,7 @@ from typing import Any
 from pydantic_ai import Agent
 
 from fastroai import (
+    ChatResponse,
     ConversationState,
     ConversationStatus,
     FastroAgent,
@@ -17,7 +18,16 @@ from fastroai import (
     step,
 )
 from tests import conftest as suite_conftest
-from tests.contract.drivers.base import AgentStep, Failure, FeatureMissing, FunctionStep, Incomplete, Outcome, Usage
+from tests.contract.drivers.base import (
+    AgentStep,
+    Answer,
+    Failure,
+    FeatureMissing,
+    FunctionStep,
+    Incomplete,
+    Outcome,
+    Usage,
+)
 from tests.contract.pricebook import PRICES, calculator
 from tests.contract.scripted import Script
 
@@ -40,6 +50,24 @@ class View:
 
     def dependency(self, step_id: str) -> Any:
         return self._ctx.get_dependency(step_id)
+
+    async def ask(self, agent: object, prompt: str) -> Answer:
+        if not isinstance(agent, FastroAgent):
+            raise TypeError(f"a step can only ask an agent built by driver.agent(), got {type(agent).__name__}")
+        return answer(await self._ctx.run(agent, prompt))
+
+
+def answer(response: ChatResponse[Any]) -> Answer:
+    return Answer(
+        output=response.output,
+        content=response.content,
+        model=response.model,
+        input_tokens=response.input_tokens,
+        output_tokens=response.output_tokens,
+        total_tokens=response.total_tokens,
+        request_count=response.request_count,
+        cost_microcents=response.cost_microcents,
+    )
 
 
 def function_step(spec: FunctionStep) -> Any:
