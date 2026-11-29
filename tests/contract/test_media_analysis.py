@@ -33,7 +33,7 @@ DEPENDENCIES = {
     "build": ["transcribe", "validate", "profanity", "pauses", "assets"],
     "persist": ["build"],
 }
-FUNCTION_DETECTORS = ["silences", "pauses", "assets"]
+DETECTORS = ["silences", "false_starts", "profanity", "pauses", "assets"]
 
 
 def skips_audio_checks(view: StepView) -> bool:
@@ -42,12 +42,26 @@ def skips_audio_checks(view: StepView) -> bool:
 
 class MediaAnalysis:
     def __init__(self, driver: Driver, *, skip_audio_checks: bool, persist_gate: Gate | None = None) -> None:
-        self.transcriber = Script("scripted-small", [text(TRANSCRIPT, usage=TRANSCRIBE_USAGE)])
-        false_starts = [] if skip_audio_checks else [text("1 false start", usage=FALSE_STARTS_USAGE)]
-        self.false_starts = Script("scripted-large", false_starts)
-        self.profanity = Script("scripted-small", [text("no profanity", usage=PROFANITY_USAGE)])
         self.intervals = Intervals()
-        self.meeting = Meeting("function detectors", parties=2 if skip_audio_checks else 3)
+        self.meeting = Meeting("detectors", parties=3 if skip_audio_checks else 5)
+        self.transcriber = Script("scripted-small", [text(TRANSCRIPT, usage=TRANSCRIBE_USAGE)])
+        false_starts = (
+            []
+            if skip_audio_checks
+            else [
+                text(
+                    "1 false start",
+                    usage=FALSE_STARTS_USAGE,
+                    meet=self.meeting,
+                    span=(self.intervals, "false_starts"),
+                )
+            ]
+        )
+        self.false_starts = Script("scripted-large", false_starts)
+        self.profanity = Script(
+            "scripted-small",
+            [text("no profanity", usage=PROFANITY_USAGE, meet=self.meeting, span=(self.intervals, "profanity"))],
+        )
         self.persist_gate = persist_gate
         self.steps: dict[str, FunctionStep | AgentStep] = {
             "load": FunctionStep(self.load),
@@ -181,8 +195,8 @@ async def test_the_full_analysis_runs_detectors_in_parallel_and_reports_exact_us
     ]
     assert outcome.total_cost_microcents == 5_200 + 7_900 + 4_050
     assert progress.events == [("load", 10), ("validate", 70), ("build", 90), ("persist", 100)]
-    analysis.intervals.assert_overlap(*FUNCTION_DETECTORS)
-    for detector in FUNCTION_DETECTORS:
+    analysis.intervals.assert_overlap(*DETECTORS)
+    for detector in DETECTORS:
         analysis.intervals.assert_order("load", detector, "validate", "build", "persist")
     assert prompts(analysis.transcriber) == ["Transcribe: intro, body, outro"]
     assert prompts(analysis.false_starts) == [f"Find false starts in: {TRANSCRIPT}"]
@@ -210,7 +224,7 @@ async def test_skipped_detectors_make_no_requests_and_the_build_still_gets_their
     assert set(outcome.step_usage) == {"transcribe", "profanity"}
     assert outcome.total_cost_microcents == 5_200 + 4_050
     assert progress.events == [("load", 10), ("validate", 70), ("build", 90), ("persist", 100)]
-    analysis.intervals.assert_overlap("pauses", "assets")
+    analysis.intervals.assert_overlap("profanity", "pauses", "assets")
     for script in (analysis.transcriber, analysis.false_starts, analysis.profanity):
         script.assert_consumed()
 
