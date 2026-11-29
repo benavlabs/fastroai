@@ -363,6 +363,43 @@ def test_a_streamed_reply_needs_at_least_one_chunk() -> None:
         streamed()
 
 
+async def test_replies_that_meet_answer_only_once_every_party_arrived_and_their_spans_overlap() -> None:
+    intervals = Intervals()
+    meeting = Meeting("detectors", parties=2)
+    writer = Script("scripted-text", [text("a note", usage=TEXT_USAGE, meet=meeting, span=(intervals, "writer"))])
+    rater = Script(
+        "scripted-structured",
+        [structured({"title": "weekly", "score": 7}, usage=TEXT_USAGE, meet=meeting, span=(intervals, "rater"))],
+    )
+
+    written, rated = await asyncio.gather(
+        Agent(writer.model).run("write"), Agent(rater.model, output_type=Report).run("rate")
+    )
+
+    assert written.output == "a note"
+    assert rated.output == Report(title="weekly", score=7)
+    assert meeting.arrived == 2
+    intervals.assert_overlap("writer", "rater")
+    writer.assert_consumed()
+    rater.assert_consumed()
+
+
+@pytest.mark.parametrize("spanned", [True, False])
+async def test_a_reply_that_meets_no_one_is_a_script_error_and_its_span_still_covers_the_wait(spanned: bool) -> None:
+    intervals = Intervals()
+    meeting = Meeting("detectors", parties=2, bound=0.05)
+    span = (intervals, "writer") if spanned else None
+    script = Script("scripted-text", [text("a note", usage=TEXT_USAGE, meet=meeting, span=span)])
+    message = r"^request 1: meeting 'detectors' got 1 of 2 parties within 0.05s$"
+
+    with pytest.raises(ScriptError, match=message):
+        await Agent(script.model).run("write")
+
+    assert set(intervals.starts) == set(intervals.ends) == ({"writer"} if spanned else set())
+    with pytest.raises(AssertionError, match="request 1: meeting 'detectors' got 1 of 2 parties within 0.05s"):
+        script.assert_consumed()
+
+
 def test_expected_microcents_is_whole_dollar_prices_times_tokens() -> None:
     usage = RequestUsage(input_tokens=1_000, output_tokens=50, cache_read_tokens=200, cache_write_tokens=100)
 

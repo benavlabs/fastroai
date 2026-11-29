@@ -11,6 +11,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
 
+from tests.contract.recorders import Intervals, Meeting
+
 
 class ScriptError(Exception):
     """A scripted model got a request its script can't answer."""
@@ -21,6 +23,8 @@ class Reply:
     kind: Literal["text", "tool_calls", "structured"]
     content: str | tuple[tuple[str, dict[str, Any]], ...] | dict[str, Any]
     usage: RequestUsage
+    meet: Meeting | None = None
+    span: tuple[Intervals, str] | None = None
 
     def __post_init__(self) -> None:
         if not self.usage.has_values():
@@ -28,8 +32,10 @@ class Reply:
         object.__setattr__(self, "usage", dataclasses.replace(self.usage))
 
 
-def text(content: str, *, usage: RequestUsage) -> Reply:
-    return Reply("text", content, usage)
+def text(
+    content: str, *, usage: RequestUsage, meet: Meeting | None = None, span: tuple[Intervals, str] | None = None
+) -> Reply:
+    return Reply("text", content, usage, meet, span)
 
 
 def tool_calls(*calls: tuple[str, dict[str, Any]], usage: RequestUsage) -> Reply:
@@ -38,8 +44,14 @@ def tool_calls(*calls: tuple[str, dict[str, Any]], usage: RequestUsage) -> Reply
     return Reply("tool_calls", calls, usage)
 
 
-def structured(output: dict[str, Any], *, usage: RequestUsage) -> Reply:
-    return Reply("structured", output, usage)
+def structured(
+    output: dict[str, Any],
+    *,
+    usage: RequestUsage,
+    meet: Meeting | None = None,
+    span: tuple[Intervals, str] | None = None,
+) -> Reply:
+    return Reply("structured", output, usage, meet, span)
 
 
 @dataclass(frozen=True)
@@ -105,6 +117,18 @@ class Script:
     async def _respond(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         number, reply = self._next(messages, info, stream=False)
         assert isinstance(reply, Reply)
+        if reply.span is None:
+            return await self._answer(reply, info, number)
+        intervals, name = reply.span
+        async with intervals.span(name):
+            return await self._answer(reply, info, number)
+
+    async def _answer(self, reply: Reply, info: AgentInfo, number: int) -> ModelResponse:
+        if reply.meet is not None:
+            try:
+                await reply.meet.arrive()
+            except AssertionError as error:
+                self._fail(f"request {number}: {error}")
         return ModelResponse(parts=self._parts(reply, info, number), usage=reply.usage)
 
     async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
