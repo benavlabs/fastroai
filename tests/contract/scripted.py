@@ -8,7 +8,7 @@ from typing import Any, Literal, NoReturn
 
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart, TextPart, ToolCallPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
 
@@ -82,6 +82,7 @@ def http_error(status: int) -> HTTPError:
 class Streamed:
     chunks: tuple[str, ...]
     pace: Pace | None = None
+    structured: bool = False
 
     def __post_init__(self) -> None:
         if not self.chunks:
@@ -90,6 +91,12 @@ class Streamed:
 
 def streamed(*chunks: str, pace: Pace | None = None) -> Streamed:
     return Streamed(chunks, pace)
+
+
+def streamed_structured(*fragments: str, pace: Pace | None = None) -> Streamed:
+    if not isinstance(json_object("".join(fragments)), dict):
+        raise ValueError(f"a streamed structured reply's fragments must join into a JSON object, got {fragments!r}")
+    return Streamed(fragments, pace, structured=True)
 
 
 @dataclass(frozen=True)
@@ -143,16 +150,30 @@ class Script:
                 self._fail(f"request {number}: {error}")
         return ModelResponse(parts=self._parts(reply, info, number), usage=reply.usage)
 
-    async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
         number, reply = self._next(messages, info, stream=True)
         assert isinstance(reply, Streamed)
+        if reply.structured and len(info.output_tools) != 1:
+            self._fail(
+                f"request {number} has a structured stream, which needs 1 output tool, not {len(info.output_tools)}"
+            )
         for position, chunk in enumerate(reply.chunks, start=1):
             if position > 1 and reply.pace is not None:
                 try:
                     await reply.pace.before(position)
                 except AssertionError as error:
                     self._fail(f"request {number}: {error}")
-            yield chunk
+            if reply.structured:
+                first = position == 1
+                yield {
+                    0: DeltaToolCall(
+                        name=info.output_tools[0].name if first else None,
+                        json_args=chunk,
+                        tool_call_id=f"call-{number}-1" if first else None,
+                    )
+                }
+            else:
+                yield chunk
 
     def _parts(self, reply: Reply, info: AgentInfo, number: int) -> list[ModelResponsePart]:
         if reply.kind == "text":

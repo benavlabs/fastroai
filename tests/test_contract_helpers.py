@@ -1,6 +1,7 @@
 """Self-tests for the contract suite's helpers."""
 
 import asyncio
+import itertools
 import re
 from typing import Any
 
@@ -17,7 +18,16 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 from fastroai import CostCalculator, FastroAgent
 from tests.contract.pricebook import PRICES, Price, calculator, expected_microcents
 from tests.contract.recorders import Gate, Intervals, Meeting, Pace, Progress
-from tests.contract.scripted import Script, ScriptError, http_error, streamed, structured, text, tool_calls
+from tests.contract.scripted import (
+    Script,
+    ScriptError,
+    http_error,
+    streamed,
+    streamed_structured,
+    structured,
+    text,
+    tool_calls,
+)
 from tests.contract.test_no_mock import mock_uses
 
 
@@ -418,6 +428,63 @@ async def test_a_paced_chunk_whose_previous_one_was_never_received_is_a_script_e
 
     with pytest.raises(AssertionError, match=message[1:-1]):
         script.assert_consumed()
+
+
+class Note(BaseModel):
+    text: str
+
+
+async def test_a_streamed_structured_reply_streams_growing_partials_that_end_in_the_output() -> None:
+    script = Script("scripted-stream", [streamed_structured('{"text": "Hel', "lo wor", 'ld"}')])
+
+    async with Agent(script.model, output_type=Note).run_stream("note it") as stream:
+        partials = [partial async for partial in stream.stream_output(debounce_by=None)]
+        output = await stream.get_output()
+        response = [message for message in stream.all_messages() if isinstance(message, ModelResponse)][-1]
+
+    assert output == Note(text="Hello world")
+    assert partials[-1] == output
+    assert len({partial.text for partial in partials}) > 1
+    assert all(later.text.startswith(earlier.text) for earlier, later in itertools.pairwise(partials))
+    (call,) = parts_of(response, ToolCallPart)
+    assert call.args_as_dict() == {"text": "Hello world"}
+    assert call.tool_call_id == "call-1-1"
+    script.assert_consumed()
+
+
+async def test_a_paced_streamed_structured_reply_reaches_the_consumer_one_partial_at_a_time() -> None:
+    pace = Pace("note")
+    script = Script("scripted-stream", [streamed_structured('{"text": "Hel', "lo wor", 'ld"}', pace=pace)])
+    texts = []
+
+    async with Agent(script.model, output_type=Note).run_stream("note it") as stream:
+        async for partial in stream.stream_output():
+            texts.append(partial.text)
+            pace.received()
+
+    assert list(dict.fromkeys(texts)) == ["Hel", "Hello wor", "Hello world"]
+    script.assert_consumed()
+
+
+@pytest.mark.parametrize(("output_type", "count"), [(str, 0), ([Report, Summary], 2)])
+async def test_a_streamed_structured_reply_needs_exactly_one_output_tool_or_it_is_a_script_error(
+    output_type: Any, count: int
+) -> None:
+    script = Script("scripted-stream", [streamed_structured('{"title": "weekly", "score": 7}')])
+    message = f"request 1 has a structured stream, which needs 1 output tool, not {count}"
+
+    with pytest.raises(ScriptError, match=message):
+        async with Agent(script.model, output_type=output_type).run_stream("rate the week") as stream:
+            await stream.get_output()
+
+    with pytest.raises(AssertionError, match=message):
+        script.assert_consumed()
+
+
+@pytest.mark.parametrize("fragments", [(), ('{"text": ',), ("[1, ", "2]")])
+def test_a_streamed_structured_reply_must_join_into_a_json_object(fragments: tuple[str, ...]) -> None:
+    with pytest.raises(ValueError, match="streamed structured reply"):
+        streamed_structured(*fragments)
 
 
 def test_a_streamed_reply_needs_at_least_one_chunk() -> None:
