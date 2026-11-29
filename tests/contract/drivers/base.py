@@ -84,7 +84,16 @@ class Outcome:
 class Driver(Protocol):
     features: frozenset[str]
 
-    def agent(self, script: Script, *, output_type: type[Any] = str, fallback: Script | None = None) -> object: ...
+    def agent(
+        self,
+        script: Script,
+        *,
+        output_type: type[Any] = str,
+        fallback: Script | None = None,
+        temperature: float | None = None,
+        timeout: int | None = None,
+        max_tokens: int | None = None,
+    ) -> object: ...
 
     def pipeline(
         self,

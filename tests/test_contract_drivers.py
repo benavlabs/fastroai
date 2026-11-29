@@ -203,6 +203,45 @@ def test_an_agent_needs_a_script_whose_model_the_pricebook_prices() -> None:
         driver().agent(script)
 
 
+@pytest.mark.usage_call_break
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"temperature": 0.2},
+        {"temperature": 0.0},
+        {"max_tokens": 50},
+        {"timeout": 30},
+        {"temperature": 0.2, "max_tokens": 50, "timeout": 30},
+    ],
+    ids=["temperature", "zero temperature", "max_tokens", "timeout", "all three"],
+)
+async def test_the_escape_hatch_settings_given_to_an_agent_reach_the_model_and_only_those_count_as_set(
+    given: dict[str, Any],
+) -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+    agent = contract.agent(script, **given)
+
+    async def greet(view: StepView) -> Answer:
+        return await view.ask(agent, "greet")
+
+    await contract.run(contract.pipeline({"greet": FunctionStep(greet)}, {}), {})
+
+    (request,) = script.requests
+    assert request.settings is not None
+    assert {key: request.settings.get(key) for key in given} == given
+    assert isinstance(agent, FastroAgent)
+    assert agent.config.model_fields_set & {"temperature", "max_tokens", "timeout"} == set(given)
+    script.assert_consumed()
+
+
+def test_an_agent_given_no_escape_hatch_settings_has_none_of_them_set() -> None:
+    agent = driver().agent(Script("scripted-small", [text("hi", usage=SMALL_USAGE)]))
+
+    assert isinstance(agent, FastroAgent)
+    assert agent.config.model_fields_set & {"temperature", "max_tokens", "timeout"} == set()
+
+
 @pytest.mark.parametrize(
     ("primary_model", "backup_model"),
     [("scripted-small", "scripted-unpriced"), ("scripted-unpriced", "scripted-large")],
