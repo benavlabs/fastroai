@@ -217,6 +217,9 @@ class V0Driver:
     def partial_outputs(self, outcome: Outcome) -> dict[str, Any]:
         raise FeatureMissing("N-partial-outputs-on-failure")
 
+    def usage_records(self, answer: Answer) -> list[Any]:
+        raise FeatureMissing("N-usage-record-per-response")
+
 
 def message(role: str, content: str) -> ModelMessage:
     if role == "user":
