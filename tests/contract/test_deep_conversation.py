@@ -2,7 +2,9 @@
 
 Locks what a chat SaaS template relies on: an analysis agent feeds a thinking step and a research agent in
 parallel, a composing agent built with as_step drafts the answer, and a refining step reads the analysis it never
-declared as a dependency. A vague prompt stops the turn early with the partial state the caller asks the user about.
+declared as a dependency. A vague prompt stops the turn early with the partial state the caller asks the user about,
+either in the thinking step or, as the template does it, in the analysis step itself, which then stops the turn alone
+on the first level before any other step runs.
 """
 
 from typing import Any
@@ -23,16 +25,27 @@ MISSING = Incomplete(data={"prompt": "write something"}, context={"missing": ["a
 
 class Conversation:
     def __init__(
-        self, driver: Driver, *, analysis: str, think_id: str = "think", research_id: str = "research"
+        self,
+        driver: Driver,
+        *,
+        analysis: str,
+        think_id: str = "think",
+        research_id: str = "research",
+        stop_in_analyze: bool = False,
     ) -> None:
-        vague = analysis == "vague"
+        vague = analysis == "vague" or stop_in_analyze
         self.think_id = think_id
         self.research_id = research_id
         self.analyzer = Script("scripted-small", [text(analysis, usage=ANALYZE_USAGE)])
-        self.researcher = Script("scripted-large", [text("three facts", usage=RESEARCH_USAGE)])
+        self.analyzer_agent = driver.agent(self.analyzer)
+        self.researcher = Script(
+            "scripted-large", [] if stop_in_analyze else [text("three facts", usage=RESEARCH_USAGE)]
+        )
         self.composer = Script("scripted-small", [] if vague else [text("a draft", usage=COMPOSE_USAGE)])
         self.steps: dict[str, FunctionStep | AgentStep] = {
-            "analyze": AgentStep(driver.agent(self.analyzer), lambda view: f"Analyze: {view.input('prompt')}"),
+            "analyze": FunctionStep(self.analyze)
+            if stop_in_analyze
+            else AgentStep(self.analyzer_agent, lambda view: f"Analyze: {view.input('prompt')}"),
             think_id: FunctionStep(self.think),
             research_id: AgentStep(
                 driver.agent(self.researcher), lambda view: f"Research: {view.dependency('analyze')}"
@@ -50,6 +63,12 @@ class Conversation:
             "compose": [think_id, research_id],
             "refine": ["compose"],
         }
+
+    async def analyze(self, view: StepView) -> Any:
+        answer = await view.ask(self.analyzer_agent, f"Analyze: {view.input('prompt')}")
+        analysis = answer.output
+        _, _, question = analysis.partition("|")
+        return Incomplete(data=analysis, context={"clarifying_question": question})
 
     async def think(self, view: StepView) -> Any:
         if view.dependency("analyze") == "vague":
@@ -134,6 +153,27 @@ async def test_a_vague_prompt_stops_the_turn_early_with_the_partial_state(driver
     assert outcome.step_usage["analyze"] == usage("scripted-small", ANALYZE_USAGE)
     assert "compose" not in outcome.step_usage
     assert prompts(conversation.researcher) == ["Research: vague"]
+    for script in (conversation.analyzer, conversation.researcher, conversation.composer):
+        script.assert_consumed()
+
+
+@pytest.mark.keep
+@pytest.mark.usage_call_break
+async def test_an_analysis_that_finds_the_prompt_vague_stops_the_turn_alone_on_the_first_level(driver: Driver) -> None:
+    conversation = Conversation(driver, analysis="unclear|Who is the note for?", stop_in_analyze=True)
+
+    outcome = await driver.run(driver.pipeline(conversation.steps, conversation.dependencies), {"prompt": "write it"})
+
+    asked = Incomplete(data="unclear|Who is the note for?", context={"clarifying_question": "Who is the note for?"})
+    assert outcome.failure is None
+    assert outcome.stopped_early
+    assert outcome.state == asked
+    assert outcome.step_outputs == {"analyze": asked}
+    assert outcome.step_usage == {"analyze": usage("scripted-small", ANALYZE_USAGE)}
+    assert outcome.total_cost_microcents == 300 * 3 + 20 * 15
+    assert prompts(conversation.analyzer) == ["Analyze: write it"]
+    assert conversation.researcher.requests == []
+    assert conversation.composer.requests == []
     for script in (conversation.analyzer, conversation.researcher, conversation.composer):
         script.assert_consumed()
 
