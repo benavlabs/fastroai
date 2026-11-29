@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from pydantic_ai import Agent
+from pydantic_ai.models.fallback import FallbackModel
 
 from fastroai import (
     ChatResponse,
@@ -106,10 +107,15 @@ def agent_step(spec: AgentStep) -> Any:
 class V0Driver:
     features: frozenset[str] = frozenset()
 
-    def agent(self, script: Script, *, output_type: type[Any] = str) -> FastroAgent[Any]:
-        if script.model_name not in PRICES:
-            raise ValueError(f"scripted model {script.model_name!r} has no pricebook price")
-        return FastroAgent(agent=Agent(script.model, output_type=output_type), cost_calculator=calculator())
+    def agent(
+        self, script: Script, *, output_type: type[Any] = str, fallback: Script | None = None
+    ) -> FastroAgent[Any]:
+        scripts = [script] if fallback is None else [script, fallback]
+        for each in scripts:
+            if each.model_name not in PRICES:
+                raise ValueError(f"scripted model {each.model_name!r} has no pricebook price")
+        model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
+        return FastroAgent(agent=Agent(model, output_type=output_type), cost_calculator=calculator())
 
     def pipeline(
         self,

@@ -203,6 +203,38 @@ def test_an_agent_needs_a_script_whose_model_the_pricebook_prices() -> None:
         driver().agent(script)
 
 
+@pytest.mark.parametrize(
+    ("primary_model", "backup_model"),
+    [("scripted-small", "scripted-unpriced"), ("scripted-unpriced", "scripted-large")],
+)
+def test_an_agent_with_a_fallback_needs_both_scripts_priced(primary_model: str, backup_model: str) -> None:
+    primary = Script(primary_model, [text("hi", usage=SMALL_USAGE)])
+    backup = Script(backup_model, [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(ValueError, match="^scripted model 'scripted-unpriced' has no pricebook price$"):
+        driver().agent(primary, fallback=backup)
+
+
+@pytest.mark.usage_call_break
+async def test_an_agent_with_a_fallback_is_answered_by_the_backup_after_the_primary_fails() -> None:
+    primary = Script("scripted-small", [http_error(503)])
+    backup = Script("scripted-large", [text("a summary", usage=LARGE_USAGE)])
+    contract = driver()
+    agent = contract.agent(primary, fallback=backup)
+
+    async def summarize(view: StepView) -> Answer:
+        return await view.ask(agent, "summarize")
+
+    outcome = await contract.run(contract.pipeline({"summarize": FunctionStep(summarize)}, {}), {})
+
+    answer = outcome.output
+    assert (answer.output, answer.model, answer.request_count) == ("a summary", "scripted-large", 1)
+    assert answer.cost_microcents == expected_microcents("scripted-large", LARGE_USAGE)
+    assert prompts(primary) == prompts(backup) == [["summarize"]]
+    primary.assert_consumed()
+    backup.assert_consumed()
+
+
 def test_feature_missing_is_an_exception_of_its_own() -> None:
     assert issubclass(FeatureMissing, Exception)
     assert not issubclass(FeatureMissing, (AssertionError, NotImplementedError))
