@@ -1,10 +1,12 @@
 """The driver for the FastroAI 0.6 API."""
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 from pydantic_ai import Agent
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.fallback import FallbackModel
+from pydantic_ai.settings import ModelSettings
 
 from fastroai import (
     ChatResponse,
@@ -186,11 +188,33 @@ class V0Driver:
             state=neutral(result.conversation_state) if result.stopped_early else None,
         )
 
+    async def ask(
+        self,
+        agent: object,
+        prompt: str,
+        *,
+        model_settings: Mapping[str, Any] | None = None,
+        message_history: Sequence[tuple[str, str]] = (),
+    ) -> Answer:
+        if not isinstance(agent, FastroAgent):
+            raise TypeError(f"ask needs an agent built by driver.agent(), got {type(agent).__name__}")
+        history = [message(role, content) for role, content in message_history]
+        settings = None if model_settings is None else cast(ModelSettings, dict(model_settings))
+        return answer(await agent.run(prompt, message_history=history or None, model_settings=settings))
+
     def step_records(self, outcome: Outcome) -> list[Any]:
         raise FeatureMissing("N-step-records")
 
     def partial_outputs(self, outcome: Outcome) -> dict[str, Any]:
         raise FeatureMissing("N-partial-outputs-on-failure")
+
+
+def message(role: str, content: str) -> ModelMessage:
+    if role == "user":
+        return ModelRequest(parts=[UserPromptPart(content)])
+    if role == "assistant":
+        return ModelResponse(parts=[TextPart(content)])
+    raise ValueError(f"a history message is from 'user' or 'assistant', got {role!r}")
 
 
 def neutral(value: Any) -> Any:

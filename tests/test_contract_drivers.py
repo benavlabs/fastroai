@@ -7,7 +7,7 @@ import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
@@ -793,3 +793,74 @@ async def test_a_step_can_only_ask_an_agent_built_by_the_driver() -> None:
     assert type(outcome.failure.cause) is TypeError
     assert str(outcome.failure.cause) == "a step can only ask an agent built by driver.agent(), got Script"
     assert script.requests == []
+
+
+@pytest.mark.usage_call_break
+async def test_a_standalone_ask_sends_the_caller_settings_and_returns_the_answer() -> None:
+    script = Script("scripted-small", [text("a reply", usage=SMALL_USAGE)])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(script), "hello", model_settings={"max_tokens": 100})
+
+    assert (answer.output, answer.model, answer.request_count) == ("a reply", "scripted-small", 1)
+    assert answer.cost_microcents == expected_microcents("scripted-small", SMALL_USAGE)
+    (request,) = script.requests
+    assert request.settings is not None
+    assert request.settings.get("max_tokens") == 100
+    script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_a_standalone_ask_sends_the_history_before_the_prompt() -> None:
+    script = Script("scripted-small", [text("Ada", usage=SMALL_USAGE)])
+    contract = driver()
+
+    await contract.ask(
+        contract.agent(script),
+        "What is my name?",
+        message_history=[("user", "My name is Ada."), ("assistant", "Nice to meet you, Ada.")],
+    )
+
+    (request,) = script.requests
+    assert [
+        (
+            type(message).__name__,
+            [part.content for part in message.parts if isinstance(part, UserPromptPart | TextPart)],
+        )
+        for message in request.messages
+    ] == [
+        ("ModelRequest", ["My name is Ada."]),
+        ("ModelResponse", ["Nice to meet you, Ada."]),
+        ("ModelRequest", ["What is my name?"]),
+    ]
+    script.assert_consumed()
+
+
+async def test_a_standalone_ask_refuses_a_history_role_other_than_user_or_assistant() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    contract = driver()
+
+    with pytest.raises(ValueError, match="^a history message is from 'user' or 'assistant', got 'system'$"):
+        await contract.ask(contract.agent(script), "hello", message_history=[("system", "Be brief.")])
+
+    assert script.requests == []
+
+
+async def test_a_standalone_ask_needs_an_agent_built_by_the_driver() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(TypeError, match="^ask needs an agent built by driver.agent\\(\\), got Script$"):
+        await driver().ask(script, "hello")
+
+    assert script.requests == []
+
+
+async def test_a_standalone_ask_lets_an_agent_error_through_unchanged() -> None:
+    script = Script("scripted-small", [http_error(400)])
+    contract = driver()
+
+    with pytest.raises(ModelHTTPError) as raised:
+        await contract.ask(contract.agent(script), "hello")
+
+    assert (raised.value.status_code, raised.value.model_name) == (400, "scripted-small")
+    script.assert_consumed()

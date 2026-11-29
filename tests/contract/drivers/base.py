@@ -1,6 +1,6 @@
 """The protocol every contract scenario is written against, and the neutral types it speaks."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -106,6 +106,15 @@ class Driver(Protocol):
     ) -> object: ...
 
     async def run(self, pipeline: object, inputs: dict[str, Any], *, deps: Any = None) -> Outcome: ...
+
+    async def ask(
+        self,
+        agent: object,
+        prompt: str,
+        *,
+        model_settings: Mapping[str, Any] | None = None,
+        message_history: Sequence[tuple[str, str]] = (),
+    ) -> Answer: ...
 
     def step_records(self, outcome: Outcome) -> list[Any]: ...
 
