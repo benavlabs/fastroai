@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -621,7 +621,7 @@ class Verdict(BaseModel):
 
 
 @pytest.mark.usage_call_break
-async def test_an_answer_keeps_the_typed_output_apart_from_its_content_and_counts_every_request() -> None:
+async def test_an_agent_with_an_output_type_retries_an_invalid_reply_once_and_keeps_the_typed_output() -> None:
     script = Script(
         "scripted-small",
         [
@@ -629,12 +629,12 @@ async def test_an_answer_keeps_the_typed_output_apart_from_its_content_and_count
             structured({"label": "clear", "score": 9}, usage=LARGE_USAGE),
         ],
     )
-    agent = FastroAgent(agent=Agent(script.model, output_type=Verdict), cost_calculator=calculator())
+    contract = driver()
+    agent = contract.agent(script, output_type=Verdict)
 
     async def judge(view: StepView) -> Answer:
         return await view.ask(agent, "judge")
 
-    contract = driver()
     outcome = await contract.run(contract.pipeline({"judge": FunctionStep(judge)}, {}), {})
 
     answer = outcome.output
@@ -642,6 +642,27 @@ async def test_an_answer_keeps_the_typed_output_apart_from_its_content_and_count
     assert answer.content == str(Verdict(label="clear", score=9))
     assert answer.content != answer.output
     assert (answer.request_count, answer.input_tokens, answer.output_tokens) == (2, 320, 70)
+    script.assert_consumed()
+
+
+async def test_an_agent_with_an_output_type_raises_when_the_retry_fails_validation_too() -> None:
+    script = Script(
+        "scripted-small",
+        [structured({"label": "clear"}, usage=SMALL_USAGE), structured({"score": 9}, usage=LARGE_USAGE)],
+    )
+    contract = driver()
+    agent = contract.agent(script, output_type=Verdict)
+
+    async def judge(view: StepView) -> Any:
+        try:
+            return await view.ask(agent, "judge")
+        except UnexpectedModelBehavior:
+            return "skipped"
+
+    outcome = await contract.run(contract.pipeline({"judge": FunctionStep(judge)}, {}), {})
+
+    assert outcome.failure is None
+    assert outcome.output == "skipped"
     script.assert_consumed()
 
 

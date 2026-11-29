@@ -84,7 +84,7 @@ class Outcome:
 class Driver(Protocol):
     features: frozenset[str]
 
-    def agent(self, script: Script) -> object: ...
+    def agent(self, script: Script, *, output_type: type[Any] = str) -> object: ...
 
     def pipeline(
         self,

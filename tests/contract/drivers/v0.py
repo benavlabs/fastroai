@@ -106,10 +106,10 @@ def agent_step(spec: AgentStep) -> Any:
 class V0Driver:
     features: frozenset[str] = frozenset()
 
-    def agent(self, script: Script) -> FastroAgent[Any]:
+    def agent(self, script: Script, *, output_type: type[Any] = str) -> FastroAgent[Any]:
         if script.model_name not in PRICES:
             raise ValueError(f"scripted model {script.model_name!r} has no pricebook price")
-        return FastroAgent(agent=Agent(script.model), cost_calculator=calculator())
+        return FastroAgent(agent=Agent(script.model, output_type=output_type), cost_calculator=calculator())
 
     def pipeline(
         self,
