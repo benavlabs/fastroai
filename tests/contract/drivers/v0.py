@@ -137,10 +137,11 @@ class V0Driver:
             raise ValueError("a toolset groups the tools given, so it needs at least one")
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
-            if not priced and each.model_name != UNPRICED:
-                raise ValueError(f"priced=False is only for {UNPRICED!r}, got {each.model_name!r}")
-            if priced and each.model_name not in PRICES and each.model_name not in REAL_MODELS:
+            unpriced_allowed = not priced and each.model_name == UNPRICED
+            if not unpriced_allowed and each.model_name not in PRICES and each.model_name not in REAL_MODELS:
                 raise ValueError(f"scripted model {each.model_name!r} has no pricebook price")
+        if not priced and all(each.model_name != UNPRICED for each in scripts):
+            raise ValueError(f"priced=False needs a script on {UNPRICED!r}")
         model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}
         settings: dict[str, Any] = {name: value for name, value in given.items() if value is not None}

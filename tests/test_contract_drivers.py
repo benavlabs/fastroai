@@ -1135,14 +1135,50 @@ async def test_v0_cannot_say_whether_an_answer_from_a_priced_model_was_priced() 
 
 @pytest.mark.parametrize(
     ("primary_model", "backup_model"),
-    [("scripted-small", None), (UNPRICED, "scripted-large")],
-    ids=["priced", "fallback"],
+    [("scripted-small", None), ("scripted-small", "scripted-large"), ("gpt-4o-2024-08-06", None)],
+    ids=["priced", "fallback", "real"],
 )
-def test_priced_false_is_only_for_the_unpriced_model(primary_model: str, backup_model: str | None) -> None:
+def test_priced_false_needs_a_script_on_the_unpriced_model(primary_model: str, backup_model: str | None) -> None:
     primary = Script(primary_model, [text("hi", usage=SMALL_USAGE)])
     backup = None if backup_model is None else Script(backup_model, [text("hi", usage=SMALL_USAGE)])
 
-    with pytest.raises(ValueError, match=f"priced=False is only for {UNPRICED!r}"):
+    with pytest.raises(ValueError, match=f"^priced=False needs a script on {UNPRICED!r}$"):
+        driver().agent(primary, fallback=backup, priced=False)
+
+
+@pytest.mark.parametrize(
+    ("primary_model", "backup_model"),
+    [(UNPRICED, "scripted-large"), ("scripted-small", UNPRICED)],
+    ids=["unpriced primary", "unpriced backup"],
+)
+def test_priced_false_lets_a_fallback_agent_mix_the_unpriced_model_with_a_priced_one(
+    primary_model: str, backup_model: str
+) -> None:
+    primary = Script(primary_model, [text("hi", usage=SMALL_USAGE)])
+    backup = Script(backup_model, [text("hi", usage=SMALL_USAGE)])
+
+    assert isinstance(driver().agent(primary, fallback=backup, priced=False), FastroAgent)
+
+
+@pytest.mark.usage_call_break
+async def test_a_fallback_agent_whose_unpriced_primary_fails_is_answered_and_priced_by_its_priced_backup() -> None:
+    primary = Script(UNPRICED, [http_error(503)])
+    backup = Script("scripted-large", [text("a summary", usage=LARGE_USAGE)])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(primary, fallback=backup, priced=False), "summarize")
+
+    assert (answer.output, answer.model) == ("a summary", "scripted-large")
+    assert answer.cost_microcents == expected_microcents("scripted-large", LARGE_USAGE)
+    primary.assert_consumed()
+    backup.assert_consumed()
+
+
+def test_priced_false_still_needs_every_other_script_priced() -> None:
+    primary = Script(UNPRICED, [text("hi", usage=SMALL_USAGE)])
+    backup = Script("scripted-other", [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(ValueError, match="^scripted model 'scripted-other' has no pricebook price$"):
         driver().agent(primary, fallback=backup, priced=False)
 
 
