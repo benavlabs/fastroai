@@ -364,6 +364,16 @@ def test_v0_has_no_per_request_circuit_breaker() -> None:
     assert script.requests == []
 
 
+@pytest.mark.usage_call_break
+async def test_v0_cannot_say_where_an_answers_price_came_from() -> None:
+    script = Script("scripted-small", [text("a reply", usage=SMALL_USAGE)])
+    contract = driver()
+    answer = await contract.ask(contract.agent(script), "hello")
+
+    with pytest.raises(FeatureMissing, match="^N-price-source$"):
+        contract.price_source(answer)
+
+
 def test_feature_missing_is_an_exception_of_its_own() -> None:
     assert issubclass(FeatureMissing, Exception)
     assert not issubclass(FeatureMissing, (AssertionError, NotImplementedError))

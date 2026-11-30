@@ -264,6 +264,9 @@ class V0Driver:
     def breaker_transitions(self, breaker: object) -> list[tuple[str, str]]:
         raise FeatureMissing("N-circuit-breaker-per-request")
 
+    def price_source(self, answer: Answer) -> str:
+        raise FeatureMissing("N-price-source")
+
 
 def message(role: str, content: str) -> ModelMessage:
     if role == "user":
