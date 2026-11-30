@@ -152,11 +152,14 @@ class V0Driver:
         *,
         output_step: str | None = None,
         step_timeouts: Mapping[str, float] | None = None,
+        step_retries: Mapping[str, int] | None = None,
         timeout: float | None = None,
     ) -> Pipeline[Any, dict[str, Any], Any]:
         timeouts = dict(step_timeouts or {})
-        if unknown := sorted(set(timeouts) - set(steps)):
-            raise ValueError(f"step timeouts name unknown steps: {unknown}")
+        retries = dict(step_retries or {})
+        for name, given in (("timeouts", timeouts), ("retries", retries)):
+            if unknown := sorted(set(given) - set(steps)):
+                raise ValueError(f"step {name} name unknown steps: {unknown}")
         return Pipeline(
             name="contract",
             steps={
@@ -166,7 +169,10 @@ class V0Driver:
             dependencies=dict(dependencies),
             output_step=output_step,
             config=None if timeout is None else PipelineConfig(timeout=timeout),
-            step_configs={step_id: StepConfig(timeout=seconds) for step_id, seconds in timeouts.items()},
+            step_configs={
+                step_id: StepConfig(timeout=timeouts.get(step_id), retries=retries.get(step_id, 0), retry_delay=0)
+                for step_id in timeouts | retries
+            },
         )
 
     async def run(self, pipeline: object, inputs: dict[str, Any], *, deps: Any = None) -> Outcome:

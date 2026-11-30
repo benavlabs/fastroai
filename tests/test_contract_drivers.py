@@ -438,6 +438,65 @@ def test_a_step_timeout_for_an_unknown_step_is_refused() -> None:
         driver().pipeline({"a": FunctionStep(first)}, {}, step_timeouts={"missing": 0.2})
 
 
+@pytest.mark.usage_call_break
+async def test_a_step_given_one_retry_answers_after_a_503_with_two_requests_and_no_delay() -> None:
+    script = Script("scripted-small", [http_error(503), text("a summary", usage=SMALL_USAGE)])
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"summarize": AgentStep(contract.agent(script), lambda view: "summarize")}, {}, step_retries={"summarize": 1}
+    )
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome.failure is None
+    assert outcome.output == "a summary"
+    assert prompts(script) == [["summarize"], ["summarize"]]
+    assert loop.time() - started < 0.5
+    script.assert_consumed()
+
+
+async def test_a_step_given_no_retries_fails_on_a_503_after_one_request() -> None:
+    script = Script("scripted-small", [http_error(503), text("a summary", usage=SMALL_USAGE)])
+    contract = driver()
+    pipeline = contract.pipeline({"summarize": AgentStep(contract.agent(script), lambda view: "summarize")}, {})
+
+    outcome = await contract.run(pipeline, {})
+
+    assert outcome.failure is not None
+    assert isinstance(outcome.failure.cause, ModelHTTPError)
+    assert outcome.failure.cause.status_code == 503
+    assert len(script.requests) == 1
+
+
+def test_step_retries_and_step_timeouts_merge_into_one_v0_step_config_per_step_without_a_retry_delay() -> None:
+    async def first(view: StepView) -> str:
+        return "first"
+
+    contract = driver()
+    pipeline = contract.pipeline(
+        {"a": FunctionStep(first), "b": FunctionStep(first), "c": FunctionStep(first)},
+        {"b": ["a"], "c": ["b"]},
+        step_timeouts={"a": 0.2, "b": 0.3},
+        step_retries={"b": 2, "c": 1},
+    )
+
+    assert isinstance(pipeline, Pipeline)
+    assert {
+        step_id: (config.timeout, config.retries, config.retry_delay)
+        for step_id, config in pipeline.step_configs.items()
+    } == {"a": (0.2, 0, 0), "b": (0.3, 2, 0), "c": (None, 1, 0)}
+
+
+def test_step_retries_for_an_unknown_step_are_refused() -> None:
+    async def first(view: StepView) -> str:
+        return "first"
+
+    with pytest.raises(ValueError, match="^step retries name unknown steps: \\['missing'\\]$"):
+        driver().pipeline({"a": FunctionStep(first)}, {}, step_retries={"missing": 1})
+
+
 class RenderError(Exception):
     pass
 

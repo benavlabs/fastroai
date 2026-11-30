@@ -122,6 +122,7 @@ class Driver(Protocol):
         *,
         output_step: str | None = None,
         step_timeouts: Mapping[str, float] | None = None,
+        step_retries: Mapping[str, int] | None = None,
         timeout: float | None = None,
     ) -> object: ...
 
