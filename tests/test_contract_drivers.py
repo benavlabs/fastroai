@@ -27,7 +27,7 @@ from tests.contract.drivers.base import (
     Usage,
 )
 from tests.contract.drivers.v0 import V0Driver
-from tests.contract.pricebook import UNPRICED, calculator, expected_microcents
+from tests.contract.pricebook import REAL_MODELS, UNPRICED, calculator, expected_microcents
 from tests.contract.recorders import Gate, Pace
 from tests.contract.scripted import Script, http_error, streamed, streamed_structured, structured, text, tool_calls
 from tests.test_conftest import use_the_repo_pytest_config
@@ -203,6 +203,30 @@ def test_an_agent_needs_a_script_whose_model_the_pricebook_prices() -> None:
 
     with pytest.raises(ValueError, match=f"^scripted model {UNPRICED!r} has no pricebook price$"):
         driver().agent(script)
+
+
+@pytest.mark.parametrize("model", sorted(REAL_MODELS))
+def test_an_agent_can_be_built_on_every_listed_real_model(model: str) -> None:
+    script = Script(model, [text("a reply", usage=SMALL_USAGE)], provider=REAL_MODELS[model])
+
+    agent = driver().agent(script)
+
+    assert isinstance(agent, FastroAgent)
+    assert script.requests == []
+
+
+@pytest.mark.usage_call_break
+@pytest.mark.parametrize("model", ["gemini-2.5-pro", "gpt-4o-2024-08-06", "gpt-4o-mini-2024-07-18"])
+async def test_an_agent_on_a_real_model_that_v0_prices_costs_its_genai_prices_price(model: str) -> None:
+    usage = RequestUsage(input_tokens=2_000, output_tokens=100)
+    script = Script(model, [text("a reply", usage=usage)], provider=REAL_MODELS[model])
+    contract = driver()
+
+    answer = await contract.ask(contract.agent(script), "hello")
+
+    assert answer.model == model
+    assert answer.cost_microcents == expected_microcents(model, usage) > 0
+    script.assert_consumed()
 
 
 @pytest.mark.usage_call_break

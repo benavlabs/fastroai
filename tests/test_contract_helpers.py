@@ -6,6 +6,8 @@ import re
 from typing import Any
 
 import pytest
+from genai_prices import Usage as GenaiUsage
+from genai_prices import calc_price
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.agent import AgentRunResult
@@ -340,8 +342,7 @@ def test_a_script_given_a_provider_refuses_any_streamed_reply_because_function_m
         Script("gpt-4o-2024-08-06", [first, streamed("hi", " there")], provider="openai")
 
 
-def test_the_listed_real_models_are_unique_and_none_is_a_scripted_name() -> None:
-    assert len(set(REAL_MODELS)) == len(REAL_MODELS)
+def test_no_listed_real_model_is_a_scripted_name() -> None:
     assert not set(REAL_MODELS) & (set(PRICES) | {UNPRICED})
 
 
@@ -717,6 +718,31 @@ def test_a_price_is_a_positive_whole_number_of_dollars_per_mtok(rates: dict[str,
         Price(**fields)
 
 
+REAL_USAGE = RequestUsage(input_tokens=2_000, output_tokens=100, cache_read_tokens=1_000, cache_write_tokens=400)
+
+
+@pytest.mark.parametrize("model", sorted(REAL_MODELS))
+def test_expected_microcents_prices_a_real_model_from_genai_prices_at_its_provider(model: str) -> None:
+    price = calc_price(
+        GenaiUsage(input_tokens=2_000, output_tokens=100, cache_read_tokens=1_000, cache_write_tokens=400),
+        model_ref=model,
+        provider_id=REAL_MODELS[model],
+    )
+
+    cost = expected_microcents(model, REAL_USAGE)
+
+    assert type(cost) is int
+    assert cost == price.total_price * 1_000_000
+    assert cost > 0
+
+
+def test_expected_microcents_refuses_a_real_price_that_is_not_a_whole_number_of_microcents() -> None:
+    with pytest.raises(
+        ValueError, match="^'gpt-4o-mini-2024-07-18' prices .* at 0.15.* microcents, not a whole number"
+    ):
+        expected_microcents("gpt-4o-mini-2024-07-18", RequestUsage(input_tokens=1))
+
+
 @pytest.mark.parametrize(
     ("model", "usage", "message"),
     [
@@ -728,6 +754,16 @@ def test_a_price_is_a_positive_whole_number_of_dollars_per_mtok(rates: dict[str,
             "cache tokens 11 exceed input tokens 10",
         ),
         ("scripted-small", RequestUsage(input_tokens=10, input_audio_tokens=2), "the pricebook has no audio prices"),
+        (
+            "gpt-4o-2024-08-06",
+            RequestUsage(input_tokens=10, input_audio_tokens=2),
+            "the pricebook has no audio prices",
+        ),
+        (
+            "gpt-4o-2024-08-06",
+            RequestUsage(input_tokens=10, cache_read_tokens=8, cache_write_tokens=3),
+            "cache tokens 11 exceed input tokens 10",
+        ),
         ("scripted-small", RequestUsage(output_tokens=10, output_audio_tokens=2), "the pricebook has no audio prices"),
         (
             "scripted-small",

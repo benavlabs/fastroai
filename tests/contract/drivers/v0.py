@@ -34,7 +34,7 @@ from tests.contract.drivers.base import (
     ToolCall,
     Usage,
 )
-from tests.contract.pricebook import PRICES, UNPRICED, calculator
+from tests.contract.pricebook import PRICES, REAL_MODELS, UNPRICED, calculator
 from tests.contract.recorders import Pace
 from tests.contract.scripted import Script
 
@@ -139,7 +139,7 @@ class V0Driver:
         for each in scripts:
             if not priced and each.model_name != UNPRICED:
                 raise ValueError(f"priced=False is only for {UNPRICED!r}, got {each.model_name!r}")
-            if priced and each.model_name not in PRICES:
+            if priced and each.model_name not in PRICES and each.model_name not in REAL_MODELS:
                 raise ValueError(f"scripted model {each.model_name!r} has no pricebook price")
         model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}
