@@ -275,6 +275,41 @@ async def test_an_agent_with_a_fallback_is_answered_by_the_backup_after_the_prim
     backup.assert_consumed()
 
 
+@pytest.mark.usage_call_break
+async def test_the_dispatch_hooks_an_agent_is_given_fire_around_each_ask_a_step_makes() -> None:
+    script = Script("scripted-small", [text("a summary", usage=SMALL_USAGE), http_error(503)])
+    events: list[Any] = []
+
+    async def before() -> None:
+        events.append("before")
+
+    async def after(error: Exception | None) -> None:
+        events.append(("after", error))
+
+    contract = driver()
+    agent = contract.agent(script, on_before_dispatch=before, on_after_dispatch=after)
+
+    async def summarize(view: StepView) -> Answer:
+        events.append("ask")
+        answer = await view.ask(agent, "summarize")
+        events.append("answered")
+        return answer
+
+    pipeline = contract.pipeline({"summarize": FunctionStep(summarize)}, {})
+    answered = await contract.run(pipeline, {})
+    failed = await contract.run(pipeline, {})
+
+    assert answered.failure is None
+    assert answered.output.content == "a summary"
+    assert failed.failure is not None
+    error = failed.failure.cause
+    assert isinstance(error, ModelHTTPError)
+    assert error.status_code == 503
+    assert events == ["ask", "before", ("after", None), "answered", "ask", "before", ("after", error)]
+    assert events[-1][1] is error
+    script.assert_consumed()
+
+
 def test_feature_missing_is_an_exception_of_its_own() -> None:
     assert issubclass(FeatureMissing, Exception)
     assert not issubclass(FeatureMissing, (AssertionError, NotImplementedError))

@@ -111,6 +111,8 @@ class Driver(Protocol):
         max_tokens: int | None = None,
         tools: Sequence[Callable[..., Awaitable[Any]]] = (),
         priced: bool = True,
+        on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
+        on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
     ) -> object: ...
 
     def pipeline(

@@ -125,6 +125,8 @@ class V0Driver:
         max_tokens: int | None = None,
         tools: Sequence[Callable[..., Awaitable[Any]]] = (),
         priced: bool = True,
+        on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
+        on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
     ) -> FastroAgent[Any]:
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
@@ -136,7 +138,11 @@ class V0Driver:
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}
         settings: dict[str, Any] = {name: value for name, value in given.items() if value is not None}
         return FastroAgent(
-            agent=Agent(model, output_type=output_type, tools=list(tools)), cost_calculator=calculator(), **settings
+            agent=Agent(model, output_type=output_type, tools=list(tools)),
+            cost_calculator=calculator(),
+            on_before_dispatch=on_before_dispatch,
+            on_after_dispatch=on_after_dispatch,
+            **settings,
         )
 
     def pipeline(
