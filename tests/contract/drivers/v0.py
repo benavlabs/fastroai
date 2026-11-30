@@ -127,7 +127,10 @@ class V0Driver:
         priced: bool = True,
         on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
+        breaker: object | None = None,
     ) -> FastroAgent[Any]:
+        if breaker is not None:
+            raise FeatureMissing("N-circuit-breaker-per-request")
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
             if not priced and each.model_name != UNPRICED:
@@ -244,6 +247,12 @@ class V0Driver:
 
     def usage_records(self, answer: Answer) -> list[Any]:
         raise FeatureMissing("N-usage-record-per-response")
+
+    def circuit_breaker(self, *, threshold: int, window: float, cooldown: float, clock: Callable[[], float]) -> object:
+        raise FeatureMissing("N-circuit-breaker-per-request")
+
+    def breaker_transitions(self, breaker: object) -> list[tuple[str, str]]:
+        raise FeatureMissing("N-circuit-breaker-per-request")
 
 
 def message(role: str, content: str) -> ModelMessage:

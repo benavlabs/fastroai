@@ -12,6 +12,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from fastroai import AgentStepWrapper, FastroAgent, Pipeline, StepExecutionError
+from tests.contract.breaker import ManualClock
 from tests.contract.drivers.base import (
     AgentStep,
     Answer,
@@ -308,6 +309,19 @@ async def test_the_dispatch_hooks_an_agent_is_given_fire_around_each_ask_a_step_
     assert events == ["ask", "before", ("after", None), "answered", "ask", "before", ("after", error)]
     assert events[-1][1] is error
     script.assert_consumed()
+
+
+def test_v0_has_no_per_request_circuit_breaker() -> None:
+    contract = driver()
+    script = Script("scripted-small", [text("a summary", usage=SMALL_USAGE)])
+
+    with pytest.raises(FeatureMissing, match="^N-circuit-breaker-per-request$"):
+        contract.circuit_breaker(threshold=2, window=60.0, cooldown=30.0, clock=ManualClock())
+    with pytest.raises(FeatureMissing, match="^N-circuit-breaker-per-request$"):
+        contract.agent(script, breaker=object())
+    with pytest.raises(FeatureMissing, match="^N-circuit-breaker-per-request$"):
+        contract.breaker_transitions(object())
+    assert script.requests == []
 
 
 def test_feature_missing_is_an_exception_of_its_own() -> None:

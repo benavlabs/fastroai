@@ -113,6 +113,7 @@ class Driver(Protocol):
         priced: bool = True,
         on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
+        breaker: object | None = None,
     ) -> object: ...
 
     def pipeline(
@@ -144,3 +145,9 @@ class Driver(Protocol):
     def partial_outputs(self, outcome: Outcome) -> dict[str, Any]: ...
 
     def usage_records(self, answer: Answer) -> list[Any]: ...
+
+    def circuit_breaker(
+        self, *, threshold: int, window: float, cooldown: float, clock: Callable[[], float]
+    ) -> object: ...
+
+    def breaker_transitions(self, breaker: object) -> list[tuple[str, str]]: ...
