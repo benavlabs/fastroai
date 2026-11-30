@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from pydantic import BaseModel
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
@@ -138,6 +138,35 @@ async def test_tool_call_replies_run_the_tools_and_their_results_reach_the_next_
         ("call-1-1", "found A1"),
         ("call-1-2", "found B2"),
     ]
+    script.assert_consumed()
+
+
+async def test_a_request_reads_the_tool_returns_and_retry_prompts_it_carries_in_the_v1_and_v2_shapes() -> None:
+    script = Script(
+        "scripted-tools",
+        [
+            tool_calls(("lookup", {"code": "bad"}), usage=TOOL_USAGE),
+            tool_calls(("lookup", {"code": "A1"}), ("lookup", {"code": "B2"}), usage=TOOL_USAGE),
+            text("both found", usage=FINAL_USAGE),
+        ],
+    )
+    agent = Agent(script.model)
+
+    @agent.tool_plain
+    def lookup(code: str) -> str:
+        if code == "bad":
+            raise ModelRetry("no such code")
+        return f"found {code}"
+
+    await agent.run("look it up")
+
+    first, retried, answered = script.requests
+    assert (first.tool_returns(), first.retry_prompts()) == ([], [])
+    assert (retried.tool_returns(), retried.retry_prompts()) == ([], [("lookup", "no such code")])
+    assert (answered.tool_returns(), answered.retry_prompts()) == (
+        [("lookup", "found A1"), ("lookup", "found B2")],
+        [],
+    )
     script.assert_consumed()
 
 

@@ -7,7 +7,16 @@ from dataclasses import dataclass
 from typing import Any, Literal, NoReturn
 
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ModelResponsePart,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
@@ -113,6 +122,25 @@ class Request:
     model_name: str
     settings: ModelSettings | None
     messages: list[ModelMessage]
+
+    def _sent(self) -> list[Any]:
+        last = self.messages[-1] if self.messages else None
+        return list(last.parts) if isinstance(last, ModelRequest) else []
+
+    def tool_returns(self) -> list[tuple[str, Any]]:
+        return [
+            (part.tool_name, part.content)
+            for part in self._sent()
+            if isinstance(part, ToolReturnPart) and getattr(part, "outcome", None) != "retried"
+        ]
+
+    def retry_prompts(self) -> list[tuple[str | None, Any]]:
+        return [
+            (part.tool_name, part.content)
+            for part in self._sent()
+            if isinstance(part, RetryPromptPart)
+            or (isinstance(part, ToolReturnPart) and getattr(part, "outcome", None) == "retried")
+        ]
 
 
 class Script:
