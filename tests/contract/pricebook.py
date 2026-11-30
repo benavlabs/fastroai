@@ -2,6 +2,7 @@
 model ids a script may answer as, each priced from genai-prices at its provider."""
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from genai_prices import Usage, calc_price
@@ -41,7 +42,10 @@ REAL_MODELS: dict[str, str] = {
 }
 
 
-def calculator() -> CostCalculator:
+def calculator(extra_prices: Mapping[str, Price] | None = None) -> CostCalculator:
+    for model in extra_prices or {}:
+        if model in PRICES or model == UNPRICED:
+            raise ValueError(f"extra prices are for real models, not the scripted {model!r}")
     return CostCalculator(
         pricing_overrides={
             model: {
@@ -50,7 +54,7 @@ def calculator() -> CostCalculator:
                 "cache_read_per_mtok": float(price.cache_read),
                 "cache_write_per_mtok": float(price.cache_write),
             }
-            for model, price in PRICES.items()
+            for model, price in (PRICES | dict(extra_prices or {})).items()
         }
     )
 

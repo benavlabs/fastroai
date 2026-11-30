@@ -686,6 +686,22 @@ def test_calculator_gives_a_fresh_costcalculator_each_time() -> None:
     assert calculator().calculate_cost("scripted-small", 10, 0) == 30
 
 
+def test_calculator_adds_extra_prices_to_the_scripted_ones_for_that_calculator_only() -> None:
+    extra = calculator({"gpt-4o": Price(input=7, output=11, cache_read=2, cache_write=9)})
+
+    assert extra.calculate_cost("gpt-4o", 1_000, 100, cache_read_tokens=200, cache_write_tokens=100) == (
+        700 * 7 + 100 * 11 + 200 * 2 + 100 * 9
+    )
+    assert extra.calculate_cost("scripted-small", 10, 1) == 10 * 3 + 15
+    assert calculator().calculate_cost("gpt-4o", 1_000, 100) != extra.calculate_cost("gpt-4o", 1_000, 100)
+
+
+@pytest.mark.parametrize("model", ["scripted-small", "scripted-unpriced"])
+def test_extra_prices_cannot_price_a_scripted_model(model: str) -> None:
+    with pytest.raises(ValueError, match=f"^extra prices are for real models, not the scripted {model!r}$"):
+        calculator({model: Price(input=7, output=11, cache_read=2, cache_write=9)})
+
+
 @pytest.mark.usage_call_break
 async def test_a_scripted_run_costs_exactly_expected_microcents() -> None:
     usage = RequestUsage(input_tokens=400, output_tokens=25, cache_read_tokens=150, cache_write_tokens=50)

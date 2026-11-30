@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from tests.contract.pricebook import Price
 from tests.contract.recorders import Pace
 from tests.contract.scripted import Script
 
@@ -115,6 +116,7 @@ class Driver(Protocol):
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
         breaker: object | None = None,
         toolset: str | None = None,
+        extra_prices: Mapping[str, Price] | None = None,
     ) -> object: ...
 
     def pipeline(

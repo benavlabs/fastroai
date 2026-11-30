@@ -34,7 +34,7 @@ from tests.contract.drivers.base import (
     ToolCall,
     Usage,
 )
-from tests.contract.pricebook import PRICES, REAL_MODELS, UNPRICED, calculator
+from tests.contract.pricebook import PRICES, REAL_MODELS, UNPRICED, Price, calculator
 from tests.contract.recorders import Pace
 from tests.contract.scripted import Script
 
@@ -130,6 +130,7 @@ class V0Driver:
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
         breaker: object | None = None,
         toolset: str | None = None,
+        extra_prices: Mapping[str, Price] | None = None,
     ) -> FastroAgent[Any]:
         if breaker is not None:
             raise FeatureMissing("N-circuit-breaker-per-request")
@@ -151,7 +152,7 @@ class V0Driver:
             inner = Agent(model, output_type=output_type, toolsets=[SafeToolset(list(tools), name=toolset)])
         return FastroAgent(
             agent=inner,
-            cost_calculator=calculator(),
+            cost_calculator=calculator(extra_prices),
             on_before_dispatch=on_before_dispatch,
             on_after_dispatch=on_after_dispatch,
             **settings,

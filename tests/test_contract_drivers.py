@@ -27,7 +27,7 @@ from tests.contract.drivers.base import (
     Usage,
 )
 from tests.contract.drivers.v0 import V0Driver
-from tests.contract.pricebook import REAL_MODELS, UNPRICED, calculator, expected_microcents
+from tests.contract.pricebook import REAL_MODELS, UNPRICED, Price, calculator, expected_microcents
 from tests.contract.recorders import Gate, Pace
 from tests.contract.scripted import Script, http_error, streamed, streamed_structured, structured, text, tool_calls
 from tests.test_conftest import use_the_repo_pytest_config
@@ -213,6 +213,22 @@ def test_an_agent_can_be_built_on_every_listed_real_model(model: str) -> None:
 
     assert isinstance(agent, FastroAgent)
     assert script.requests == []
+
+
+@pytest.mark.usage_call_break
+async def test_extra_prices_override_the_price_of_that_one_agent_only() -> None:
+    model = "gpt-4o-mini-2024-07-18"
+    usage = RequestUsage(input_tokens=2_000, output_tokens=100)
+    overridden = Script(model, [text("a reply", usage=usage)], provider=REAL_MODELS[model])
+    plain = Script(model, [text("a reply", usage=usage)], provider=REAL_MODELS[model])
+    contract = driver()
+    agent = contract.agent(overridden, extra_prices={model: Price(input=7, output=11, cache_read=2, cache_write=9)})
+
+    answer = await contract.ask(agent, "hello")
+    after = await contract.ask(contract.agent(plain), "hello")
+
+    assert answer.cost_microcents == 2_000 * 7 + 100 * 11
+    assert after.cost_microcents == expected_microcents(model, usage) != answer.cost_microcents
 
 
 @pytest.mark.usage_call_break
