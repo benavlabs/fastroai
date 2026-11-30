@@ -1,4 +1,5 @@
-"""Whole-dollar prices for scripted models, so every contract cost is an exact integer of microcents."""
+"""Whole-dollar prices for scripted models, so every contract cost is an exact integer of microcents, and the real
+model ids a script may answer as."""
 
 import dataclasses
 from dataclasses import dataclass
@@ -29,6 +30,14 @@ PRICES: dict[str, Price] = {
     "scripted-large": Price(input=5, output=25, cache_read=2, cache_write=7),
 }
 UNPRICED = "scripted-unpriced"
+REAL_MODELS: tuple[str, ...] = (
+    "gemini-2.5-pro",
+    "anthropic.claude-3-5-sonnet-20240620-v1:0",
+    "ft:gpt-4o-mini-2024-07-18:acme::a1b2c3",
+    "openai/gpt-4o",
+    "gpt-4o-2024-08-06",
+    "gpt-4o-mini-2024-07-18",
+)
 
 
 def calculator() -> CostCalculator:

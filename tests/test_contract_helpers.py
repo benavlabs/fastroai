@@ -16,7 +16,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage, RunUsage
 
 from fastroai import CostCalculator, FastroAgent
-from tests.contract.pricebook import PRICES, Price, calculator, expected_microcents
+from tests.contract.pricebook import PRICES, REAL_MODELS, UNPRICED, Price, calculator, expected_microcents
 from tests.contract.recorders import Gate, Intervals, Meeting, Pace, Progress
 from tests.contract.scripted import (
     Script,
@@ -292,10 +292,57 @@ def test_a_tool_calls_reply_needs_at_least_one_call() -> None:
         tool_calls(usage=TEXT_USAGE)
 
 
-@pytest.mark.parametrize("name", ["", "Scripted", "openai:gpt-4o", "provider/model"])
-def test_a_model_name_must_be_lowercase_without_a_provider_separator(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    ["", "Scripted", "openai:gpt-4o", "provider/model", "anthropic.claude-3-5-sonnet-20240620-v1:1", "OPENAI/GPT-4O"],
+)
+def test_a_model_name_must_be_lowercase_without_a_provider_separator_unless_it_is_a_listed_real_id(name: str) -> None:
     with pytest.raises(ValueError, match="lowercase"):
         Script(name, [text("hi", usage=TEXT_USAGE)])
+
+
+@pytest.mark.parametrize("name", REAL_MODELS)
+async def test_a_script_named_after_a_listed_real_model_answers_as_that_model(name: str) -> None:
+    script = Script(name, [text("hi", usage=TEXT_USAGE)])
+
+    result = await Agent(script.model).run("hello")
+
+    assert [response.model_name for response in responses(result)] == [name]
+    assert script.requests[0].model_name == name
+    script.assert_consumed()
+
+
+async def test_a_script_given_a_provider_sets_it_on_each_response_and_leaves_it_unset_otherwise() -> None:
+    named = Script(
+        "gpt-4o-2024-08-06",
+        [tool_calls(("lookup", {"code": "A1"}), usage=TOOL_USAGE), text("found", usage=FINAL_USAGE)],
+        provider="openai",
+    )
+    unnamed = Script("scripted-small", [text("hi", usage=TEXT_USAGE)])
+    agent = Agent(named.model)
+
+    @agent.tool_plain
+    def lookup(code: str) -> str:
+        return code
+
+    with_provider = await agent.run("look it up")
+    without_provider = await Agent(unnamed.model).run("hello")
+
+    assert [response.provider_name for response in responses(with_provider)] == ["openai", "openai"]
+    assert [response.provider_name for response in responses(without_provider)] == [None]
+
+
+@pytest.mark.parametrize("first", [streamed("hi", " there"), text("hi", usage=TEXT_USAGE)], ids=["streamed", "mixed"])
+def test_a_script_given_a_provider_refuses_any_streamed_reply_because_function_model_builds_that_response(
+    first: Any,
+) -> None:
+    with pytest.raises(ValueError, match="^a script with a provider can only send non-streamed replies$"):
+        Script("gpt-4o-2024-08-06", [first, streamed("hi", " there")], provider="openai")
+
+
+def test_the_listed_real_models_are_unique_and_none_is_a_scripted_name() -> None:
+    assert len(set(REAL_MODELS)) == len(REAL_MODELS)
+    assert not set(REAL_MODELS) & (set(PRICES) | {UNPRICED})
 
 
 @pytest.mark.parametrize("status", [503, 400])

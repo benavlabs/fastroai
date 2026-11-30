@@ -21,6 +21,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
 
+from tests.contract.pricebook import REAL_MODELS
 from tests.contract.recorders import Intervals, Meeting, Pace
 
 
@@ -144,10 +145,18 @@ class Request:
 
 
 class Script:
-    def __init__(self, model_name: str, replies: Sequence[Reply | HTTPError | Streamed]) -> None:
-        if not model_name or model_name != model_name.lower() or ":" in model_name or "/" in model_name:
-            raise ValueError(f"a scripted model name must be lowercase with no ':' or '/', got {model_name!r}")
+    def __init__(
+        self, model_name: str, replies: Sequence[Reply | HTTPError | Streamed], *, provider: str | None = None
+    ) -> None:
+        scripted = bool(model_name) and model_name == model_name.lower() and not set(":/") & set(model_name)
+        if not scripted and model_name not in REAL_MODELS:
+            raise ValueError(
+                f"a scripted model name must be lowercase with no ':' or '/', or a listed real model id, got {model_name!r}"
+            )
+        if provider is not None and any(isinstance(reply, Streamed) for reply in replies):
+            raise ValueError("a script with a provider can only send non-streamed replies")
         self.model_name = model_name
+        self.provider = provider
         self.replies = list(replies)
         self.requests: list[Request] = []
         self.errors: list[str] = []
@@ -185,7 +194,7 @@ class Script:
                 await reply.meet.arrive()
             except AssertionError as error:
                 self._fail(f"request {number}: {error}")
-        return ModelResponse(parts=self._parts(reply, info, number), usage=reply.usage)
+        return ModelResponse(parts=self._parts(reply, info, number), usage=reply.usage, provider_name=self.provider)
 
     async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
         number, reply = self._next(messages, info, stream=True)
