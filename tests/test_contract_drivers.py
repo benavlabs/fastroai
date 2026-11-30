@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 from pydantic import BaseModel
-from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior, UserError
+from pydantic_ai import Agent, DeferredToolRequests
+from pydantic_ai.exceptions import CallDeferred, ModelHTTPError, UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -1053,6 +1053,27 @@ def test_a_named_toolset_needs_at_least_one_tool() -> None:
 
     with pytest.raises(ValueError, match="^a toolset groups the tools given, so it needs at least one$"):
         driver().agent(script, toolset="research")
+
+
+@pytest.mark.usage_call_break
+async def test_an_agent_given_a_list_of_output_types_ends_with_whichever_one_the_run_produces() -> None:
+    script = Script(
+        "scripted-small",
+        [text("no lookup needed", usage=SMALL_USAGE), tool_calls(("lookup", {"code": "A1"}), usage=SMALL_USAGE)],
+    )
+
+    async def lookup(code: str) -> str:
+        raise CallDeferred
+
+    contract = driver()
+    agent = contract.agent(script, output_type=[str, DeferredToolRequests], tools=[lookup])
+    answered = await contract.ask(agent, "hello")
+    deferred = await contract.ask(agent, "check A1")
+
+    assert answered.output == "no lookup needed"
+    assert isinstance(deferred.output, DeferredToolRequests)
+    assert [(call.tool_name, call.args) for call in deferred.output.calls] == [("lookup", {"code": "A1"})]
+    script.assert_consumed()
 
 
 @pytest.mark.usage_call_break

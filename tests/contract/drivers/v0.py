@@ -119,7 +119,7 @@ class V0Driver:
         self,
         script: Script,
         *,
-        output_type: type[Any] = str,
+        output_type: type[Any] | Sequence[type[Any]] = str,
         fallback: Script | None = None,
         temperature: float | None = None,
         timeout: int | None = None,
