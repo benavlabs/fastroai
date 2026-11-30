@@ -7,11 +7,11 @@ import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior, UserError
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
-from fastroai import AgentStepWrapper, FastroAgent, Pipeline, StepExecutionError
+from fastroai import AgentStepWrapper, FastroAgent, Pipeline, SafeToolset, StepExecutionError
 from tests.contract.breaker import ManualClock
 from tests.contract.drivers.base import (
     AgentStep,
@@ -1003,6 +1003,56 @@ async def test_an_agent_runs_the_tools_it_is_given_and_the_answer_lists_each_cal
     assert answer.tool_calls == (ToolCall("lookup", {"code": "A1"}), ToolCall("convert", {"amount": 3}))
     assert (answer.output, answer.request_count) == ("A1 is 3 euros", 2)
     script.assert_consumed()
+
+
+@pytest.mark.usage_call_break
+async def test_a_tool_in_a_named_toolset_runs_and_its_result_reaches_the_next_request() -> None:
+    script = Script(
+        "scripted-small",
+        [tool_calls(("lookup", {"code": "A1"}), usage=SMALL_USAGE), text("A1 is in stock", usage=LARGE_USAGE)],
+    )
+    ran: list[str] = []
+
+    async def lookup(code: str) -> str:
+        ran.append(code)
+        return f"found {code}"
+
+    contract = driver()
+    answer = await contract.ask(contract.agent(script, tools=[lookup], toolset="research"), "check A1")
+
+    assert ran == ["A1"]
+    assert answer.output == "A1 is in stock"
+    returns = [
+        (part.tool_name, part.content)
+        for message in script.requests[1].messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    assert returns == [("lookup", "found A1")]
+    script.assert_consumed()
+
+
+def test_a_v0_agent_puts_the_tools_of_a_named_toolset_in_one_safe_toolset_with_that_name() -> None:
+    async def lookup(code: str) -> str:
+        return code
+
+    async def convert(amount: int) -> str:
+        return str(amount)
+
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+    agent = driver().agent(script, tools=[lookup, convert], toolset="research")
+
+    assert isinstance(agent, FastroAgent)
+    toolsets = [toolset for toolset in agent.agent.toolsets if isinstance(toolset, SafeToolset)]
+    assert [(toolset.name, sorted(toolset.tools)) for toolset in toolsets] == [("research", ["convert", "lookup"])]
+
+
+def test_a_named_toolset_needs_at_least_one_tool() -> None:
+    script = Script("scripted-small", [text("hi", usage=SMALL_USAGE)])
+
+    with pytest.raises(ValueError, match="^a toolset groups the tools given, so it needs at least one$"):
+        driver().agent(script, toolset="research")
 
 
 @pytest.mark.usage_call_break

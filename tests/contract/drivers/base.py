@@ -114,6 +114,7 @@ class Driver(Protocol):
         on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
         breaker: object | None = None,
+        toolset: str | None = None,
     ) -> object: ...
 
     def pipeline(

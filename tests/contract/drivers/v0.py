@@ -15,6 +15,7 @@ from fastroai import (
     FastroAgent,
     Pipeline,
     PipelineConfig,
+    SafeToolset,
     StepConfig,
     StepContext,
     StepExecutionError,
@@ -128,9 +129,12 @@ class V0Driver:
         on_before_dispatch: Callable[[], Awaitable[None]] | None = None,
         on_after_dispatch: Callable[[Exception | None], Awaitable[None]] | None = None,
         breaker: object | None = None,
+        toolset: str | None = None,
     ) -> FastroAgent[Any]:
         if breaker is not None:
             raise FeatureMissing("N-circuit-breaker-per-request")
+        if toolset is not None and not tools:
+            raise ValueError("a toolset groups the tools given, so it needs at least one")
         scripts = [script] if fallback is None else [script, fallback]
         for each in scripts:
             if not priced and each.model_name != UNPRICED:
@@ -140,8 +144,12 @@ class V0Driver:
         model = script.model if fallback is None else FallbackModel(script.model, fallback.model)
         given = {"temperature": temperature, "timeout": timeout, "max_tokens": max_tokens}
         settings: dict[str, Any] = {name: value for name, value in given.items() if value is not None}
+        if toolset is None:
+            inner = Agent(model, output_type=output_type, tools=list(tools))
+        else:
+            inner = Agent(model, output_type=output_type, toolsets=[SafeToolset(list(tools), name=toolset)])
         return FastroAgent(
-            agent=Agent(model, output_type=output_type, tools=list(tools)),
+            agent=inner,
             cost_calculator=calculator(),
             on_before_dispatch=on_before_dispatch,
             on_after_dispatch=on_after_dispatch,
